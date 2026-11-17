@@ -1361,3 +1361,41 @@ Change log for Atarashi Logistics. Every step gets an entry: timestamp (IST), re
     - Verified that guest access to the home screen is blocked.
     - Verified hardware-backed Android KeyStore encryption notice rendered.
     - Ready for real-world user testing on physical hardware.
+### 2026-11-15 18:00 — check the UI of this app and the UX and also the functionality..basically everything about ts
+- **Asked:** check the UI of this app and the UX and also the functionality..basically everything about ts
+- **Outcome:** (interrupted, no closing summary)
+
+### 2026-11-17 19:45 — can you install it in my phone please.
+- **Asked:** can you install it in my phone please.
+- **Outcome:** The customer app is installed on your Samsung phone (RZGL304MCMB) and launched. The install reported Success. I didn't look at the phone's screen afterwards, so I can't confirm it opened to the login screen. - **What I installed:** the existing release APK, built Nov 8. The code hasn't changed since then, so I didn't rebuild. - **What to expect:** it should open on the Welcome to Atarashi login screen. - **Driver app:** I didn't touch it. It's already on the phone, along with an older EcoCharge …
+
+### 2026-11-17 19:59 — okay so we need to integrate OTP services in here and we'll use msg 91 lmk if you need anything else.
+- **Asked:** okay so we need to integrate OTP services in here and we'll use msg 91 lmk if you need anything else.
+- **Outcome:** MSG91 OTP login is wired in the code, but I haven't run it on a phone, and I haven't made a live call to MSG91. **What changed** - **Customer app:** "Get OTP" now opens the MSG91 widget, which sends and verifies the OTP itself. I removed the app's own 6-digit OTP boxes and resend timer. Email login is unchanged. - **API:** new route `POST /v1/auth/msg91/verify` in `apps/api/src/routes/msg91.ts`. It checks the widget's access token with MSG91, takes the phone number from MSG91's answer (never fro …
+
+### 2026-11-15 18:00 — you can use samsung emulator that's installed btw
+- **Asked:** you can use samsung emulator that's installed btw
+- **Outcome:** (interrupted, no closing summary)
+
+### 2026-11-17 20:04 — <pasted_content id="30d4"> Use the honest-neomorphic-mobile-ui skill (in .claude/skills) and run a full audit of this ap …
+- **Asked:** <pasted_content id="30d4"> Use the honest-neomorphic-mobile-ui skill (in .claude/skills) and run a full audit of this app's UI, UX and functionality. Audit only; do not change code yet. 1. Map the app first. List every screen, route, store, API call and shared component, and note which backend endpo …
+- **Outcome:** I finished the audit and saved the full report as [AUDIT_REPORT.md](AUDIT_REPORT.md). It has the findings table, the fix order and a list of what I couldn't verify. I changed no code. The emulator run only got as far as the login screens, so everything after login (onboarding, home, booking, tracking, wallet) was judged from code and is marked "not tested". I used `emulator-5554` only and never touched the physical phone. The installed APK is the Nov 8 build, so the uncommitted MSG91 OTP login i …
+- **Files:** AUDIT_REPORT.md
+
+### 2026-11-17 20:28 — Run an auditing agents(preferrably a lower model like haiku) parallely while you fix the API security
+- **Asked:** Run an auditing agents(preferrably a lower model like haiku) parallely while you fix the API security
+- **Outcome:** (interrupted, no closing summary)
+
+### 2026-11-17 20:31 — continue, the system powered down suddenly.
+- **Asked:** continue, the system powered down suddenly.
+- **Outcome:** (interrupted, no closing summary)
+
+### 2026-11-17 20:54 — so i need to update 2 things, the msg91 keys in the render env. and the razorpay, so proceed with the implementation and …
+- **Asked:** so i need to update 2 things, the msg91 keys in the render env. and the razorpay, so proceed with the implementation and tell me when i can implement the same. /advisor opus
+- **Outcome:** (interrupted, no closing summary)
+
+### 2026-11-17 20:54 — so i need to update 2 things, the msg91 keys in the render env. and the razorpay, so proceed with the implementation and …
+- **Asked:** so i need to update 2 things, the msg91 keys in the render env. and the razorpay, so proceed with the implementation and tell me when i can implement the same. /advisor opus
+- **Outcome:** MSG91 and Razorpay are implemented on the server and in the customer app, except in-app Razorpay checkout, which isn't built. Nothing is committed, pushed or deployed. Typecheck and lint are clean, and all 53 tests pass (43 API, 10 domain). I haven't run any of it against real MSG91, Razorpay or Supabase. ## When to set what | What | Where | When | |---|---|---| | `MSG91_AUTHKEY` | Render | Now. It does nothing until the new code is deployed. | | `SUPABASE_URL` and `SUPABASE_SECRET_KEY` (service …
+- **Files:** 20261117000000_wallet_orders.sql, app.ts, index.tsx, msg91.test.ts, msg91.ts, wallet-service.ts, wallet-tab.tsx, wallet-webhook.ts, wallet.ts
+
