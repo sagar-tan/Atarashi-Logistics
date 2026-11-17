@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { createBookingSchema } from '@atarashi/domain';
 import { calculateHaversineDistanceKm, estimateDurationMins } from '../lib/geo.js';
 import { calculateFarePaise } from '../lib/pricing.js';
-import { defaultStore } from '../store/memory-store.js';
+import { defaultStore, withoutHandoverCodes } from '../store/memory-store.js';
 
 interface BookingParams {
   id: string;
@@ -23,6 +23,11 @@ export async function bookingRoutes(app: FastifyInstance) {
         });
       }
 
+      const user = request.user;
+      if (!user) {
+        return reply.status(401).send({ error: 'Unauthorized', message: 'Bearer token required' });
+      }
+
       const bookingData = parseResult.data;
       const distance_km = calculateHaversineDistanceKm(
         bookingData.pickup.coordinates,
@@ -31,7 +36,9 @@ export async function bookingRoutes(app: FastifyInstance) {
       const duration_mins = estimateDurationMins(distance_km);
       const fare_paise = calculateFarePaise(bookingData.vehicle_type, distance_km);
 
+      // customer_id is always the verified caller, never a client-supplied value.
       const booking = store.createBooking(
+        user.id,
         bookingData,
         distance_km,
         duration_mins,
@@ -42,18 +49,28 @@ export async function bookingRoutes(app: FastifyInstance) {
     }
   );
 
-  // GET /v1/bookings/:id
+  // GET /v1/bookings/:id  (owner customer sees the OTP/PIN; the assigned driver does not)
   app.get<{ Params: BookingParams }>(
     '/v1/bookings/:id',
     async (request, reply) => {
+      const user = request.user;
+      if (!user) {
+        return reply.status(401).send({ error: 'Unauthorized', message: 'Bearer token required' });
+      }
       const { id } = request.params;
       const booking = store.getBooking(id);
 
+      // 404 (not 403) for other people's bookings so ids cannot be probed.
       if (!booking) {
         return reply.status(404).send({ error: 'Booking not found' });
       }
-
-      return reply.status(200).send(booking);
+      if (booking.customer_id === user.id) {
+        return reply.status(200).send(booking);
+      }
+      if (booking.driver_id === user.id) {
+        return reply.status(200).send(withoutHandoverCodes(booking));
+      }
+      return reply.status(404).send({ error: 'Booking not found' });
     }
   );
 }

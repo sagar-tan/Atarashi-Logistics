@@ -7,6 +7,7 @@ import type {
 
 export interface BookingRecord extends CreateBookingInput {
   id: string;
+  customer_id: string;
   distance_km: number;
   duration_mins: number;
   fare_paise: number;
@@ -28,7 +29,9 @@ export interface WalletOrderRecord {
   order_id: string;
   amount_paise: number;
   currency: string;
+  user_id: string;
   status: 'created' | 'paid';
+  payment_id: string | null;
   created_at: string;
 }
 
@@ -67,6 +70,12 @@ export interface TransitionResult {
   statusCode: number;
 }
 
+/** Drivers must never see the handover codes: they have to ask the customer for them. */
+export function withoutHandoverCodes(b: BookingRecord): Omit<BookingRecord, 'pickup_otp' | 'delivery_pin'> {
+  const { pickup_otp: _otp, delivery_pin: _pin, ...rest } = b;
+  return rest;
+}
+
 export class MemoryStore {
   private bookings: Map<string, BookingRecord> = new Map();
   private driverStatuses: Map<string, DriverStatusRecord> = new Map();
@@ -82,6 +91,7 @@ export class MemoryStore {
   }
 
   public createBooking(
+    customerId: string,
     data: CreateBookingInput,
     distanceKm: number,
     durationMins: number,
@@ -95,6 +105,7 @@ export class MemoryStore {
     const booking: BookingRecord = {
       ...data,
       id,
+      customer_id: customerId,
       distance_km: distanceKm,
       duration_mins: durationMins,
       fare_paise: farePaise,
@@ -144,10 +155,15 @@ export class MemoryStore {
   public transitionBooking(
     id: string,
     targetStatus: 'picked_up' | 'in_transit' | 'completed' | 'cancelled',
-    code?: string
+    code: string | undefined,
+    driverId: string
   ): TransitionResult {
     const booking = this.bookings.get(id);
     if (!booking) {
+      return { success: false, error: 'Booking not found', statusCode: 404 };
+    }
+    // Only the driver who accepted the booking may move it along.
+    if (booking.driver_id !== driverId) {
       return { success: false, error: 'Booking not found', statusCode: 404 };
     }
 
@@ -266,7 +282,7 @@ export class MemoryStore {
     const completedTrips = Array.from(this.bookings.values()).filter(
       (b) =>
         b.status === 'completed' &&
-        (b.driver_id === driverId || !driverId || driverId === 'default') &&
+        b.driver_id === driverId &&
         b.completed_at &&
         b.completed_at.slice(0, 10) === today
     );
@@ -282,15 +298,18 @@ export class MemoryStore {
   }
 
   public createWalletOrder(
+    userId: string,
+    orderId: string,
     amountPaise: number,
     currency: string = 'INR'
   ): WalletOrderRecord {
-    const orderId = `order_${crypto.randomBytes(8).toString('hex')}`;
     const record: WalletOrderRecord = {
       order_id: orderId,
       amount_paise: amountPaise,
       currency,
+      user_id: userId,
       status: 'created',
+      payment_id: null,
       created_at: new Date().toISOString(),
     };
     this.walletOrders.set(orderId, record);
@@ -301,11 +320,23 @@ export class MemoryStore {
     return this.walletOrders.get(orderId);
   }
 
+  /** Marks an order paid by the given payment. No-op for unknown orders. */
+  public markWalletOrderPaid(orderId: string, paymentId: string): void {
+    const order = this.walletOrders.get(orderId);
+    if (!order) return;
+    order.status = 'paid';
+    order.payment_id = paymentId;
+  }
+
   public topupWallet(
     userId: string,
     amountPaise: number,
     idempotencyKey: string = `topup_${crypto.randomUUID()}`
   ): WalletLedgerEntry {
+    // Idempotent: a repeated key returns the original entry instead of crediting twice.
+    for (const existing of this.walletLedger.values()) {
+      if (existing.idempotency_key === idempotencyKey) return existing;
+    }
     const entry: WalletLedgerEntry = {
       id: crypto.randomUUID(),
       user_id: userId,

@@ -6,11 +6,29 @@ import { MemoryStore } from '../src/store/memory-store.js';
 
 test('Gateway API Integration Suite', async (t) => {
   const store = new MemoryStore();
-  const app = buildApp({ store, logger: false });
+  process.env.RAZORPAY_KEY_ID = 'rzp_test_unit';
+  process.env.RAZORPAY_KEY_SECRET = 'unit_test_secret';
+  const app = buildApp({ store, logger: false, allowTestTokens: true });
+
+  // Fake Razorpay Orders API so no test ever touches the network
+  const realFetch = globalThis.fetch;
+  let orderSeq = 0;
+  globalThis.fetch = (async (url: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    if (String(url).includes('api.razorpay.com/v1/orders')) {
+      const b = JSON.parse(String(init?.body));
+      return new Response(JSON.stringify({ id: `order_mock${++orderSeq}`, amount: b.amount }));
+    }
+    return realFetch(url, init);
+  }) as typeof fetch;
+  t.after(() => {
+    globalThis.fetch = realFetch;
+  });
 
   // Auth tokens for test requests
   const customerAuth = { authorization: 'Bearer test-jwt-customer-blr' };
-  const driverAuth = { authorization: 'Bearer test-token-driver', 'x-driver-id': 'driver-blr-1' };
+  const driverAuth = { authorization: 'Bearer test-driver-driver-blr-1' };
+  const otherDriverAuth = { authorization: 'Bearer test-driver-driver-blr-2' };
+  const otherCustomerAuth = { authorization: 'Bearer test-jwt-customer-other' };
 
   // Baseline coordinates in Bengaluru (Indiranagar to Koramangala)
   const pickupCoords = { latitude: 12.9716, longitude: 77.5946 };
@@ -176,15 +194,28 @@ test('Gateway API Integration Suite', async (t) => {
     const res = await app.inject({
       method: 'GET',
       url: `/v1/bookings/${createdBookingId}`,
+      headers: customerAuth,
     });
     assert.equal(res.statusCode, 200);
     const body = res.json();
     assert.equal(body.id, createdBookingId);
     assert.equal(body.status, 'pending');
+    assert.equal(body.customer_id, 'customer-blr');
+
+    // Anonymous callers and other customers cannot read it
+    const anon = await app.inject({ method: 'GET', url: `/v1/bookings/${createdBookingId}` });
+    assert.equal(anon.statusCode, 401);
+    const foreign = await app.inject({
+      method: 'GET',
+      url: `/v1/bookings/${createdBookingId}`,
+      headers: otherCustomerAuth,
+    });
+    assert.equal(foreign.statusCode, 404);
 
     const notFound = await app.inject({
       method: 'GET',
       url: '/v1/bookings/00000000-0000-0000-0000-000000000000',
+      headers: customerAuth,
     });
     assert.equal(notFound.statusCode, 404);
   });
@@ -209,6 +240,35 @@ test('Gateway API Integration Suite', async (t) => {
     assert.equal(body.heading, 90);
   });
 
+  await t.test('Driver routes reject customers (403) and ignore client-supplied driver ids', async () => {
+    const asCustomer = await app.inject({
+      method: 'POST',
+      url: `/v1/driver/bookings/${createdBookingId}/accept`,
+      headers: customerAuth,
+    });
+    assert.equal(asCustomer.statusCode, 403);
+
+    const spoof = await app.inject({
+      method: 'GET',
+      url: '/v1/driver/earnings?driver_id=driver-blr-1',
+      headers: { ...otherDriverAuth, 'x-driver-id': 'driver-blr-1' },
+    });
+    assert.equal(spoof.statusCode, 200);
+    assert.equal(spoof.json().trips_count, 0);
+  });
+
+  await t.test('Test tokens are rejected when allowTestTokens is off (production default)', async () => {
+    const prod = buildApp({ store: new MemoryStore(), logger: false, supabase: null });
+    const res = await prod.inject({
+      method: 'POST',
+      url: '/v1/wallet/orders',
+      headers: { authorization: 'Bearer test-token-customer' },
+      payload: { amount_paise: 50000 },
+    });
+    assert.equal(res.statusCode, 401);
+    await prod.close();
+  });
+
   await t.test('POST /v1/driver/bookings/:id/accept assigns driver to pending booking with Auth', async () => {
     const res = await app.inject({
       method: 'POST',
@@ -221,14 +281,27 @@ test('Gateway API Integration Suite', async (t) => {
     assert.equal(body.id, createdBookingId);
     assert.equal(body.status, 'assigned');
     assert.equal(body.driver_id, 'driver-blr-1');
+    // The driver must not receive the handover codes
+    assert.equal(body.pickup_otp, undefined);
+    assert.equal(body.delivery_pin, undefined);
 
     // Re-accepting already accepted booking fails
     const reAccept = await app.inject({
       method: 'POST',
       url: `/v1/driver/bookings/${createdBookingId}/accept`,
-      headers: { ...driverAuth, 'x-driver-id': 'driver-blr-2' },
+      headers: otherDriverAuth,
     });
     assert.equal(reAccept.statusCode, 400);
+  });
+
+  await t.test('A different driver cannot transition someone elses booking', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: `/v1/driver/bookings/${createdBookingId}/transition`,
+      headers: otherDriverAuth,
+      payload: { status: 'picked_up', code: pickupOtp },
+    });
+    assert.equal(res.statusCode, 404);
   });
 
   await t.test('POST /v1/driver/bookings/:id/transition enforces OTP on pickup with Auth', async () => {
@@ -369,67 +442,129 @@ test('Gateway API Integration Suite', async (t) => {
     assert.equal(floatRes.statusCode, 400);
   });
 
-  await t.test('POST /v1/wallet/topup credits wallet ledger in integer paise with Auth', async () => {
+  await t.test('POST /v1/wallet/topup no longer exists (no free credit)', async () => {
     const res = await app.inject({
       method: 'POST',
       url: '/v1/wallet/topup',
       headers: customerAuth,
-      payload: {
-        amount_paise: 100000, // ₹1,000.00 = 100000 paise
-      },
+      payload: { amount_paise: 100000 },
     });
-
-    assert.equal(res.statusCode, 200);
-    const body = res.json();
-    assert.equal(body.success, true);
-    assert.equal(body.entry.amount_paise, 100000);
-    assert.equal(body.entry.entry_type, 'credit');
-    assert.equal(body.entry.user_id, 'customer-blr');
+    assert.equal(res.statusCode, 404);
+    assert.equal(store.getWalletEntries('customer-blr').length, 0);
   });
 
-  await t.test('POST /v1/wallet/verify validates HMAC-SHA256 signature with Auth', async () => {
-    const orderId = 'order_test_12345';
+  await t.test('POST /v1/wallet/verify credits the ORDER amount once, only for the order owner', async () => {
+    const orderRes = await app.inject({
+      method: 'POST',
+      url: '/v1/wallet/orders',
+      headers: customerAuth,
+      payload: { amount_paise: 100000 },
+    });
+    const orderId = orderRes.json().order_id as string;
     const paymentId = 'pay_test_67890';
-    const keySecret = process.env.RAZORPAY_KEY_SECRET || 'test_secret_key';
+    const sign = (o: string, p: string) =>
+      crypto.createHmac('sha256', 'unit_test_secret').update(`${o}|${p}`).digest('hex');
+    const verify = (headers: Record<string, string>, signature: string) =>
+      app.inject({
+        method: 'POST',
+        url: '/v1/wallet/verify',
+        headers,
+        payload: {
+          razorpay_order_id: orderId,
+          razorpay_payment_id: paymentId,
+          razorpay_signature: signature,
+        },
+      });
 
-    const validSignature = crypto
-      .createHmac('sha256', keySecret)
-      .update(`${orderId}|${paymentId}`)
-      .digest('hex');
+    // Tampered signature rejected, nothing credited
+    const bad = await verify(customerAuth, 'invalid_tampered_signature_hex_0123456789abcdef');
+    assert.equal(bad.statusCode, 400);
+    assert.equal(bad.json().verified, false);
+    assert.equal(bad.json().error, 'Invalid payment signature');
+    assert.equal(store.getWalletEntries('customer-blr').length, 0);
 
-    // 1. Valid signature
-    const validRes = await app.inject({
+    // Another user presenting a valid signature for this order is refused
+    const foreign = await verify(otherCustomerAuth, sign(orderId, paymentId));
+    assert.equal(foreign.statusCode, 400);
+
+    // Owner with a valid signature is credited the order amount
+    const ok = await verify(customerAuth, sign(orderId, paymentId));
+    assert.equal(ok.statusCode, 200);
+    assert.equal(ok.json().verified, true);
+    assert.equal(ok.json().credited_paise, 100000);
+
+    // Client retry (same payment) is safe: success again, but never a second credit
+    const replay = await verify(customerAuth, sign(orderId, paymentId));
+    assert.equal(replay.statusCode, 200);
+    assert.equal(store.getWalletEntries('customer-blr').length, 1);
+
+    // A DIFFERENT payment id on an already-paid order is refused
+    const second = await verify(customerAuth, sign(orderId, 'pay_other'));
+    assert.equal(second.statusCode, 400);
+    assert.equal(store.getWalletEntries('customer-blr').length, 1);
+  });
+
+  await t.test('GET /v1/wallet returns the server-side balance and entries', async () => {
+    const anon = await app.inject({ method: 'GET', url: '/v1/wallet' });
+    assert.equal(anon.statusCode, 401);
+    const res = await app.inject({ method: 'GET', url: '/v1/wallet', headers: customerAuth });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.json().balance_paise, 100000);
+    assert.equal(res.json().entries.length, 1);
+    const empty = await app.inject({ method: 'GET', url: '/v1/wallet', headers: otherCustomerAuth });
+    assert.equal(empty.json().balance_paise, 0);
+  });
+
+  await t.test('POST /v1/wallet/webhook credits a paid order once and rejects bad signatures', async () => {
+    process.env.RAZORPAY_WEBHOOK_SECRET = 'whsec_unit';
+    const orderRes = await app.inject({
       method: 'POST',
-      url: '/v1/wallet/verify',
-      headers: customerAuth,
-      payload: {
-        razorpay_order_id: orderId,
-        razorpay_payment_id: paymentId,
-        razorpay_signature: validSignature,
-      },
+      url: '/v1/wallet/orders',
+      headers: otherCustomerAuth,
+      payload: { amount_paise: 25000 },
     });
+    const orderId = orderRes.json().order_id as string;
+    const body = JSON.stringify({
+      event: 'payment.captured',
+      payload: { payment: { entity: { id: 'pay_wh_1', order_id: orderId, amount: 25000 } } },
+    });
+    const sig = crypto.createHmac('sha256', 'whsec_unit').update(body).digest('hex');
+    const post = (signature: string) =>
+      app.inject({
+        method: 'POST',
+        url: '/v1/wallet/webhook',
+        headers: { 'content-type': 'application/json', 'x-razorpay-signature': signature },
+        payload: body,
+      });
 
-    assert.equal(validRes.statusCode, 200);
-    const validBody = validRes.json();
-    assert.equal(validBody.verified, true);
-    assert.equal(validBody.payment_id, paymentId);
+    assert.equal((await post('0'.repeat(64))).statusCode, 400);
+    assert.equal(store.getWalletEntries('customer-other').length, 0);
 
-    // 2. Tampered signature rejected
-    const invalidRes = await app.inject({
+    assert.equal((await post(sig)).statusCode, 200);
+    assert.equal((await post(sig)).statusCode, 200); // Razorpay retries are harmless
+    const entries = store.getWalletEntries('customer-other');
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].amount_paise, 25000);
+
+    // Amount mismatch is ignored, never credited
+    const orderRes2 = await app.inject({
       method: 'POST',
-      url: '/v1/wallet/verify',
-      headers: customerAuth,
-      payload: {
-        razorpay_order_id: orderId,
-        razorpay_payment_id: paymentId,
-        razorpay_signature: 'invalid_tampered_signature_hex_0123456789abcdef',
-      },
+      url: '/v1/wallet/orders',
+      headers: otherCustomerAuth,
+      payload: { amount_paise: 25000 },
     });
-
-    assert.equal(invalidRes.statusCode, 400);
-    const invalidBody = invalidRes.json();
-    assert.equal(invalidBody.verified, false);
-    assert.equal(invalidBody.error, 'Invalid payment signature');
+    const bad = JSON.stringify({
+      event: 'payment.captured',
+      payload: { payment: { entity: { id: 'pay_wh_2', order_id: orderRes2.json().order_id, amount: 1 } } },
+    });
+    const badSig = crypto.createHmac('sha256', 'whsec_unit').update(bad).digest('hex');
+    await app.inject({
+      method: 'POST',
+      url: '/v1/wallet/webhook',
+      headers: { 'content-type': 'application/json', 'x-razorpay-signature': badSig },
+      payload: bad,
+    });
+    assert.equal(store.getWalletEntries('customer-other').length, 1);
   });
 
   await app.close();

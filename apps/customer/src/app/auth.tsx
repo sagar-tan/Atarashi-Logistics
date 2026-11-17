@@ -14,6 +14,7 @@ import {
   View,
 } from 'react-native';
 import { router } from 'expo-router';
+import { DefaultWidget } from '@msg91comm/sendotp-react-native';
 import {
   AlertCircle,
   ArrowRight,
@@ -22,7 +23,6 @@ import {
   Lock,
   Mail,
   Phone,
-  RotateCcw,
   ShieldCheck,
   Smartphone,
   Sparkles,
@@ -32,18 +32,18 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/context/AuthContext';
 import { theme } from '@/theme/theme';
 
+const MSG91_WIDGET_ID = process.env.EXPO_PUBLIC_MSG91_WIDGET_ID ?? '';
+const MSG91_TOKEN_AUTH = process.env.EXPO_PUBLIC_MSG91_TOKEN_AUTH ?? '';
+
 export default function AuthScreen() {
   const { refreshStatus } = useAuth();
 
   // Navigation / Tabs: 'phone' (India-first OTP) or 'email' (operations / test accounts)
   const [authMethod, setAuthMethod] = useState<'phone' | 'email'>('phone');
 
-  // Phone Auth State
-  const [phoneStep, setPhoneStep] = useState<'input' | 'otp'>('input');
+  // Phone Auth State (OTP is sent and verified inside the MSG91 widget)
   const [phoneNumber, setPhoneNumber] = useState('');
-  const [otpCode, setOtpCode] = useState('');
-  const [countdown, setCountdown] = useState(30);
-  const [canResend, setCanResend] = useState(false);
+  const [showWidget, setShowWidget] = useState(false);
 
   // Phone Registration Lookup State
   const [phoneLookupResult, setPhoneLookupResult] = useState<{
@@ -66,7 +66,6 @@ export default function AuthScreen() {
   // Focus & Animation
   const [isInputFocused, setIsInputFocused] = useState(false);
   const fadeAnim = useRef(new Animated.Value(1)).current;
-  const otpInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   // Indian Phone Validation: 10 digits starting with 6, 7, 8, or 9
   const cleanPhone = phoneNumber.replace(/\D/g, '');
@@ -112,25 +111,6 @@ export default function AuthScreen() {
     }
   };
 
-  // Countdown timer for OTP resend
-  useEffect(() => {
-    let interval: ReturnType<typeof setInterval> | null = null;
-    if (phoneStep === 'otp' && countdown > 0) {
-      interval = setInterval(() => {
-        setCountdown((prev) => {
-          if (prev <= 1) {
-            setCanResend(true);
-            return 0;
-          }
-          return prev - 1;
-        });
-      }, 1000);
-    }
-    return () => {
-      if (interval) clearInterval(interval);
-    };
-  }, [phoneStep, countdown]);
-
   // Clear messages on tab or mode change
   const switchMethod = (method: 'phone' | 'email') => {
     setAuthMethod(method);
@@ -138,7 +118,7 @@ export default function AuthScreen() {
     setSuccessMessage(null);
   };
 
-  const handleSendOtp = async () => {
+  const handleSendOtp = () => {
     Keyboard.dismiss();
     setErrorMessage(null);
     setSuccessMessage(null);
@@ -147,60 +127,39 @@ export default function AuthScreen() {
       setErrorMessage('Please enter a valid 10-digit Indian mobile number');
       return;
     }
-
-    setLoading(true);
-    const fullPhone = `+91${cleanPhone}`;
-
-    try {
-      const { error } = await supabase.auth.signInWithOtp({
-        phone: fullPhone,
-      });
-
-      if (error) {
-        throw error;
-      }
-
-      setPhoneStep('otp');
-      setCountdown(30);
-      setCanResend(false);
-      setSuccessMessage(`OTP sent successfully to +91 ${cleanPhone}`);
-
-      // Auto focus OTP input
-      setTimeout(() => {
-        otpInputRef.current?.focus();
-      }, 300);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to send OTP code';
-      setErrorMessage(msg);
-    } finally {
-      setLoading(false);
+    if (!MSG91_WIDGET_ID || !MSG91_TOKEN_AUTH) {
+      setErrorMessage('OTP login is not configured in this build');
+      return;
     }
+    setShowWidget(true);
   };
 
-  const handleVerifyOtp = async () => {
-    Keyboard.dismiss();
-    setErrorMessage(null);
-    setSuccessMessage(null);
-
-    const cleanOtp = otpCode.replace(/\D/g, '');
-    if (cleanOtp.length !== 6) {
-      setErrorMessage('Please enter the complete 6-digit OTP code');
+  // MSG91 widget finished: exchange its access token for a Supabase session via our API.
+  const handleWidgetComplete = async (result: { success: boolean; message?: string }) => {
+    setShowWidget(false);
+    if (!result.success || !result.message) {
+      setErrorMessage(result.message || 'OTP verification failed. Please try again.');
       return;
     }
 
     setLoading(true);
-    const fullPhone = `+91${cleanPhone}`;
-
     try {
-      const { data, error } = await supabase.auth.verifyOtp({
-        phone: fullPhone,
-        token: cleanOtp,
-        type: 'sms',
+      const apiBase = process.env.EXPO_PUBLIC_API_BASE_URL || 'https://atarashi-logistics-api.onrender.com';
+      const res = await fetch(`${apiBase}/v1/auth/msg91/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accessToken: result.message }),
       });
-
-      if (error) {
-        throw error;
+      const body = await res.json();
+      if (!res.ok || !body.token_hash) {
+        throw new Error(body.error || 'Verification failed');
       }
+
+      const { data, error } = await supabase.auth.verifyOtp({
+        token_hash: body.token_hash,
+        type: 'email',
+      });
+      if (error) throw error;
 
       if (data.session) {
         setSuccessMessage('Verification successful! Welcome to Atarashi.');
@@ -211,17 +170,10 @@ export default function AuthScreen() {
         setErrorMessage('Verification completed, but session could not be established.');
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Invalid or expired OTP code';
-      setErrorMessage(msg);
+      setErrorMessage(err instanceof Error ? err.message : 'Verification failed');
     } finally {
       setLoading(false);
     }
-  };
-
-  const handleResendOtp = async () => {
-    if (!canResend || loading) return;
-    setOtpCode('');
-    await handleSendOtp();
   };
 
   const handleEmailAuth = async () => {
@@ -306,17 +258,10 @@ export default function AuthScreen() {
       >
         {/* Top Header Bar */}
         <View style={styles.topBar}>
-          {phoneStep === 'otp' || authMethod === 'email' ? (
+          {authMethod === 'email' ? (
             <Pressable
               onPress={() => {
-                if (phoneStep === 'otp') {
-                  setPhoneStep('input');
-                  setOtpCode('');
-                  setErrorMessage(null);
-                  setSuccessMessage(null);
-                } else {
-                  switchMethod('phone');
-                }
+                switchMethod('phone');
               }}
               style={styles.backButton}
               hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
@@ -413,7 +358,7 @@ export default function AuthScreen() {
         {/* Card Surface */}
         <View style={styles.formCard}>
           {authMethod === 'phone' ? (
-            phoneStep === 'input' ? (
+            (
               /* Phone Input Step */
               <View>
                 <View style={styles.stepHeader}>
@@ -494,110 +439,6 @@ export default function AuthScreen() {
                     <>
                       <Text style={styles.primaryPillButtonText}>Get OTP</Text>
                       <ArrowRight size={18} color="#111813" />
-                    </>
-                  )}
-                </Pressable>
-              </View>
-            ) : (
-              /* OTP Verification Step */
-              <View>
-                <View style={styles.stepHeader}>
-                  <View style={styles.otpHeaderRow}>
-                    <Text style={styles.cardHeading}>Verify Phone</Text>
-                    <Pressable
-                      onPress={() => {
-                        setPhoneStep('input');
-                        setOtpCode('');
-                        setErrorMessage(null);
-                      }}
-                      style={styles.changePhoneButton}
-                    >
-                      <Text style={styles.changePhoneText}>Change</Text>
-                    </Pressable>
-                  </View>
-                  <Text style={styles.cardSubheading}>
-                    Enter the 6-digit code sent to{' '}
-                    <Text style={styles.boldHighlight}>+91 {cleanPhone}</Text>
-                  </Text>
-                </View>
-
-                {/* 6-Digit OTP Box Grid */}
-                <View style={styles.otpContainer}>
-                  {/* Invisible native input for responsive typing */}
-                  <TextInput
-                    ref={otpInputRef}
-                    style={styles.hiddenOtpInput}
-                    keyboardType="number-pad"
-                    maxLength={6}
-                    value={otpCode}
-                    onChangeText={(val) => {
-                      const clean = val.replace(/\D/g, '');
-                      setOtpCode(clean);
-                      setErrorMessage(null);
-                      if (clean.length === 6) {
-                        Keyboard.dismiss();
-                      }
-                    }}
-                    autoFocus
-                  />
-
-                  {/* 6 Visual Neomorphic Boxes */}
-                  <Pressable
-                    style={styles.otpBoxesRow}
-                    onPress={() => otpInputRef.current?.focus()}
-                  >
-                    {[0, 1, 2, 3, 4, 5].map((idx) => {
-                      const digit = otpCode[idx] || '';
-                      const isFocused = otpCode.length === idx;
-                      return (
-                        <View
-                          key={idx}
-                          style={[
-                            styles.otpBox,
-                            isFocused && styles.otpBoxFocused,
-                            digit && styles.otpBoxFilled,
-                          ]}
-                        >
-                          <Text style={styles.otpDigitText}>{digit}</Text>
-                        </View>
-                      );
-                    })}
-                  </Pressable>
-                </View>
-
-                {/* Countdown Resend Row */}
-                <View style={styles.resendRow}>
-                  {countdown > 0 ? (
-                    <Text style={styles.countdownText}>
-                      Resend OTP in <Text style={styles.countdownBold}>{countdown}s</Text>
-                    </Text>
-                  ) : (
-                    <Pressable
-                      onPress={handleResendOtp}
-                      style={styles.resendActiveButton}
-                      disabled={loading}
-                    >
-                      <RotateCcw size={14} color="#111813" />
-                      <Text style={styles.resendActiveText}>Resend OTP Now</Text>
-                    </Pressable>
-                  )}
-                </View>
-
-                {/* Verify Button */}
-                <Pressable
-                  onPress={handleVerifyOtp}
-                  disabled={otpCode.length !== 6 || loading}
-                  style={[
-                    styles.primaryPillButton,
-                    (otpCode.length !== 6 || loading) && styles.primaryPillButtonDisabled,
-                  ]}
-                >
-                  {loading ? (
-                    <ActivityIndicator size="small" color="#111813" />
-                  ) : (
-                    <>
-                      <Text style={styles.primaryPillButtonText}>Verify & Continue</Text>
-                      <ShieldCheck size={18} color="#111813" />
                     </>
                   )}
                 </Pressable>
@@ -730,6 +571,19 @@ export default function AuthScreen() {
           </Text>
         </View>
       </ScrollView>
+
+      <DefaultWidget
+        visible={showWidget}
+        onClose={() => setShowWidget(false)}
+        onCompletion={handleWidgetComplete}
+        widgetId={MSG91_WIDGET_ID}
+        tokenAuth={MSG91_TOKEN_AUTH}
+        defaultCountry={{ name: 'India', code: 'IN', dial_code: '+91', flag: '🇮🇳' }}
+        defaultVerificationType="mobile"
+        primaryColor="#6EE787"
+        primaryButtonTextColor="#111813"
+        theme="light"
+      />
     </KeyboardAvoidingView>
   );
 }

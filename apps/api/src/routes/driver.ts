@@ -3,22 +3,21 @@ import {
   driverStatusSchema,
   transitionBookingSchema,
 } from '@atarashi/domain';
-import { defaultStore } from '../store/memory-store.js';
+import { defaultStore, withoutHandoverCodes } from '../store/memory-store.js';
 
 interface BookingParams {
   id: string;
 }
 
-interface EarningsQuery {
-  driver_id?: string;
-}
-
 export async function driverRoutes(app: FastifyInstance) {
   const store = app.store ?? defaultStore;
+  // Every driver route needs a verified driver identity; it is never taken from headers/body.
+  const driverOnly = { preHandler: app.requireRole('driver') };
 
   // POST /v1/driver/status
   app.post(
     '/v1/driver/status',
+    driverOnly,
     async (request: FastifyRequest, reply: FastifyReply) => {
       const parseResult = driverStatusSchema.safeParse(request.body);
       if (!parseResult.success) {
@@ -28,10 +27,7 @@ export async function driverRoutes(app: FastifyInstance) {
         });
       }
 
-      const driverId =
-        (request.headers['x-driver-id'] as string) ||
-        ((request.body as Record<string, unknown>)?.driver_id as string) ||
-        'default-driver';
+      const driverId = request.user!.id;
 
       const updated = store.updateDriverStatus(driverId, parseResult.data);
       return reply.status(200).send(updated);
@@ -41,25 +37,24 @@ export async function driverRoutes(app: FastifyInstance) {
   // POST /v1/driver/bookings/:id/accept
   app.post<{ Params: BookingParams }>(
     '/v1/driver/bookings/:id/accept',
+    driverOnly,
     async (request, reply) => {
       const { id } = request.params;
-      const driverId =
-        (request.headers['x-driver-id'] as string) ||
-        ((request.body as Record<string, unknown>)?.driver_id as string) ||
-        'default-driver';
+      const driverId = request.user!.id;
 
       const result = store.acceptBooking(id, driverId);
       if (!result.success) {
         return reply.status(result.statusCode).send({ error: result.error });
       }
 
-      return reply.status(200).send(result.booking);
+      return reply.status(200).send(withoutHandoverCodes(result.booking!));
     }
   );
 
   // POST /v1/driver/bookings/:id/transition
   app.post<{ Params: BookingParams }>(
     '/v1/driver/bookings/:id/transition',
+    driverOnly,
     async (request, reply) => {
       const { id } = request.params;
       const parseResult = transitionBookingSchema.safeParse(request.body);
@@ -71,24 +66,22 @@ export async function driverRoutes(app: FastifyInstance) {
       }
 
       const { status, code } = parseResult.data;
-      const result = store.transitionBooking(id, status, code);
+      const result = store.transitionBooking(id, status, code, request.user!.id);
 
       if (!result.success) {
         return reply.status(result.statusCode).send({ error: result.error });
       }
 
-      return reply.status(200).send(result.booking);
+      return reply.status(200).send(withoutHandoverCodes(result.booking!));
     }
   );
 
-  // GET /v1/driver/earnings
-  app.get<{ Querystring: EarningsQuery }>(
+  // GET /v1/driver/earnings  (always the caller's own earnings)
+  app.get(
     '/v1/driver/earnings',
+    driverOnly,
     async (request, reply) => {
-      const driverId =
-        request.query.driver_id ||
-        (request.headers['x-driver-id'] as string) ||
-        'default-driver';
+      const driverId = request.user!.id;
 
       const earnings = store.getDriverEarnings(driverId);
       return reply.status(200).send(earnings);

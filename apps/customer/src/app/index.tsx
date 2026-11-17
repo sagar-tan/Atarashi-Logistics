@@ -73,6 +73,7 @@ import { PackersMoversModal } from '@/components/packers-movers-modal';
 import { BottomNavigationBar, CustomerNavigationTab } from '@/components/bottom-navigation-bar';
 import { TactileCard } from '@/components/ui/tactile-card';
 import { TactileMap } from '@/components/ui/tactile-map';
+import { WalletTab } from '@/components/wallet-tab';
 import { api } from '@/lib/api';
 import { theme } from '@/theme/theme';
 
@@ -509,7 +510,7 @@ export default function CustomerHomeScreen() {
 
             Alert.alert(
               'Verified Account',
-              `Customer: ${displayName}\nOperating Hub: ${city}\nCategory: ${accountType}\nWallet: ₹500 (Promo Credits)`,
+              `Customer: ${displayName}\nOperating Hub: ${city}\nCategory: ${accountType}`,
               [
                 { text: 'Close', style: 'cancel' },
                 {
@@ -1110,62 +1111,7 @@ export default function CustomerHomeScreen() {
   // ==========================================
   // Render: Overview Tab: Wallet & Passes
   // ==========================================
-  const renderWalletPassesTab = () => (
-    <View style={styles.tabContentContainer}>
-      <NeomorphCard variant="mint" style={styles.walletHeroCard}>
-        <View style={styles.walletHeroHeader}>
-          <View>
-            <Text style={styles.walletHeroLabel}>CURRENT WALLET BALANCE</Text>
-            <Text style={styles.walletHeroAmount}>₹ 1,250.00</Text>
-            <Text style={styles.walletPaiseSub}>125,000 paise • Auto-refill active</Text>
-          </View>
-          <View style={styles.walletIconCircle}>
-            <Wallet size={24} color={colors.dark} />
-          </View>
-        </View>
-
-        <View style={styles.walletActionsRow}>
-          <PillButton
-            title="+ Top Up ₹500"
-            variant="dark"
-            size="sm"
-            onPress={() => Alert.alert('Wallet', 'Simulated Razorpay top-up initiated!')}
-          />
-          <PillButton
-            title="Payment Methods"
-            variant="outline"
-            size="sm"
-            onPress={() => Alert.alert('Payment Methods', 'UPI / Card saved handles.')}
-          />
-        </View>
-      </NeomorphCard>
-
-      {/* Recent Ledger Transactions */}
-      <Text style={styles.sectionTitle}>Recent Parcel Trips</Text>
-
-      <NeomorphCard style={styles.txItem}>
-        <View style={styles.txIconBox}>
-          <Package size={18} color={colors.primaryDark} />
-        </View>
-        <View style={styles.txCopy}>
-          <Text style={styles.txTitle}>Trip #AT-78190 • Bike</Text>
-          <Text style={styles.txSubtitle}>Indiranagar → HSR Layout • Yesterday</Text>
-        </View>
-        <Text style={styles.txDebit}>-₹ 185.00</Text>
-      </NeomorphCard>
-
-      <NeomorphCard style={styles.txItem}>
-        <View style={styles.txIconBox}>
-          <CreditCard size={18} color={colors.primaryDark} />
-        </View>
-        <View style={styles.txCopy}>
-          <Text style={styles.txTitle}>Wallet Top-Up via UPI</Text>
-          <Text style={styles.txSubtitle}>Google Pay • Ref: 981244091</Text>
-        </View>
-        <Text style={styles.txCredit}>+₹ 500.00</Text>
-      </NeomorphCard>
-    </View>
-  );
+  const renderWalletPassesTab = () => <WalletTab />;
 
   // ==========================================
   // Render: Activity & Order History Tab
@@ -1434,7 +1380,7 @@ export default function CustomerHomeScreen() {
             />
           </View>
           <View style={styles.paymentOptionCopy}>
-            <Text style={styles.paymentOptionTitle}>Atarashi Wallet (₹ 1,250.00)</Text>
+            <Text style={styles.paymentOptionTitle}>Atarashi Wallet</Text>
             <Text style={styles.paymentOptionSub}>Instant deduction from balance</Text>
           </View>
           <View
