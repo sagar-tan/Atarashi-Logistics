@@ -416,6 +416,31 @@ export class MemoryStore {
     return entry;
   }
 
+  /**
+   * Generic ledger write (debits negative, refunds positive). Idempotent on the key, like topupWallet.
+   * Used by in-memory move booking-amount payments and refunds.
+   */
+  public recordLedgerEntry(
+    userId: string,
+    amountPaise: number,
+    entryType: WalletLedgerEntry['entry_type'],
+    idempotencyKey: string
+  ): WalletLedgerEntry {
+    for (const existing of this.walletLedger.values()) {
+      if (existing.idempotency_key === idempotencyKey) return existing;
+    }
+    const entry: WalletLedgerEntry = {
+      id: crypto.randomUUID(),
+      user_id: userId,
+      amount_paise: amountPaise,
+      entry_type: entryType,
+      idempotency_key: idempotencyKey,
+      created_at: new Date().toISOString(),
+    };
+    this.walletLedger.set(entry.id, entry);
+    return entry;
+  }
+
   public getWalletEntries(userId: string): WalletLedgerEntry[] {
     return Array.from(this.walletLedger.values()).filter((e) => e.user_id === userId);
   }
