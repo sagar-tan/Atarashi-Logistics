@@ -70,6 +70,7 @@ import { B2BGSTINModal } from '@/components/b2b-gstin-modal';
 import { MultiStopRouteCard, RouteStop } from '@/components/multi-stop-route-card';
 import { LoadingBufferPill } from '@/components/loading-buffer-pill';
 import { PackersMoversModal } from '@/components/packers-movers-modal';
+import { MovesSection } from '@/components/moves-section';
 import { BottomNavigationBar, CustomerNavigationTab } from '@/components/bottom-navigation-bar';
 import { TactileCard } from '@/components/ui/tactile-card';
 import { TactileMap } from '@/components/ui/tactile-map';
@@ -248,6 +249,8 @@ export default function CustomerHomeScreen() {
   const [gstin, setGstin] = useState('');
   const [businessName, setBusinessName] = useState('');
   const [showPackersMovers, setShowPackersMovers] = useState(false);
+  // Bumped after a new move request so the Activity tab reloads it from the API.
+  const [movesRefreshKey, setMovesRefreshKey] = useState(0);
   const [pickupStop, setPickupStop] = useState<RouteStop>({
     id: 'stop_pickup',
     address: 'Indiranagar 100ft Rd, HAL 2nd Stage, Bengaluru',
@@ -1127,6 +1130,8 @@ export default function CustomerHomeScreen() {
           <Text style={styles.sectionTitle}>Shipments & Activity</Text>
           <Text style={styles.sectionSubtitle}>Real-time delivery history</Text>
         </View>
+
+        <MovesSection refreshKey={movesRefreshKey} />
 
         {/* Live Tracking Cockpit Simulator Trigger Card */}
         <NeomorphCard style={styles.activityHeroCard}>
@@ -2318,11 +2323,13 @@ export default function CustomerHomeScreen() {
         onClose={() => setShowPackersMovers(false)}
         pickupAddress={pickupAddress}
         dropAddress={dropoffAddress}
-        onBookingConfirmed={(shiftingDetails) => {
+        onBookingConfirmed={(move) => {
           setShowPackersMovers(false);
+          setMovesRefreshKey((k) => k + 1);
+          setNavTab('activity');
           Alert.alert(
-            'Shifting Scheduled!',
-            `House shifting scheduled for ${shiftingDetails.schedule.dateLabel} (${shiftingDetails.schedule.timeSlot}). Total: ₹${shiftingDetails.totalFareRupees}`
+            'Request sent',
+            `Your house shifting request for ${move.move_date} is with our team. They will send the final quote (estimate ₹${Math.round(move.estimate_paise / 100).toLocaleString('en-IN')}) in the Activity tab. Nothing is charged until you accept it.`
           );
         }}
       />

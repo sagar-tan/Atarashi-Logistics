@@ -28,6 +28,7 @@
     "src/components/packers-movers-modal.tsx",
     "src/components/bottom-navigation-bar.tsx",
     "src/components/wallet-tab.tsx",
+    "src/components/moves-section.tsx",
     ".expo/types/**/*.ts",
     "expo-env.d.ts"
   ]

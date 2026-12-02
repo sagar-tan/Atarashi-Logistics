@@ -3,7 +3,19 @@
  * Type-safe API client for Atarashi Logistics Backend on Render.
  */
 
-import type { Coordinates, VehicleType, BookingStatus } from '@atarashi/domain';
+import type {
+  BookingStatus,
+  Coordinates,
+  CreateMoveInput,
+  MoveAccess,
+  MoveEstimate,
+  MoveEstimateInput,
+  MoveEstimateLine,
+  MoveOptions,
+  MovePacking,
+  MoveStatus,
+  VehicleType,
+} from '@atarashi/domain';
 import { supabase } from './supabase';
 
 const BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL ?? 'https://atarashi-logistics-api.onrender.com';
@@ -49,6 +61,96 @@ export interface WalletSummary {
   balance_paise: number;
   entries: { id: string; amount_paise: number; entry_type: string; created_at: string }[];
 }
+
+/** A customer's Packers & Movers request as the API returns it. Money in paise. */
+export interface MoveView {
+  id: string;
+  status: MoveStatus;
+  pickup: { address: string; floor: number; access: MoveAccess };
+  drop: { address: string; floor: number; access: MoveAccess };
+  items: { item_id: string; name: string; quantity: number; weight_kg: number }[];
+  item_count: number;
+  total_weight_kg: number;
+  move_date: string;
+  slot_start_hour: number;
+  slot_start_at: string;
+  packing: MovePacking;
+  unpacking: boolean;
+  carpentry: boolean;
+  notes: string | null;
+  estimate_lines: MoveEstimateLine[];
+  estimate_paise: number;
+  quote_paise: number | null;
+  quote_note: string | null;
+  booking_amount_paise: number | null;
+  booking_amount_paid_paise: number;
+  booking_amount_refunded_paise: number;
+  balance_due_paise: number | null;
+  crew: { name: string | null; phone: string | null; size: number | null; vehicle_number: string | null } | null;
+  cancel_reason: string | null;
+  cancelled_by: 'customer' | 'admin' | null;
+  can_accept: boolean;
+  can_cancel: boolean;
+  free_cancel_until: string;
+  cancel_refund_eligible: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** API failure with the server's message (safe to show) and HTTP status. */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly body: Record<string, unknown>;
+  constructor(status: number, message: string, body: Record<string, unknown> = {}) {
+    super(message);
+    this.status = status;
+    this.body = body;
+  }
+}
+
+async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${BASE_URL}${path}`, {
+      ...init,
+      headers: {
+        ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(await authHeaders()),
+        ...init.headers,
+      },
+    });
+  } catch {
+    throw new ApiError(0, 'No connection to Atarashi. Check your internet and try again.');
+  }
+  const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!response.ok) {
+    const message =
+      response.status === 401
+        ? 'Please sign in again to continue.'
+        : typeof body.error === 'string'
+        ? body.error
+        : `Request failed (${response.status})`;
+    throw new ApiError(response.status, message, body);
+  }
+  return body as T;
+}
+
+/** Packers & Movers. These never fall back to made-up data: callers show the error and a retry. */
+export const movesApi = {
+  options: () => requestJson<MoveOptions>('/v1/moves/options'),
+  estimate: (input: MoveEstimateInput) =>
+    requestJson<MoveEstimate>('/v1/moves/estimate', { method: 'POST', body: JSON.stringify(input) }),
+  create: (input: CreateMoveInput) =>
+    requestJson<MoveView>('/v1/moves', { method: 'POST', body: JSON.stringify(input) }),
+  list: () => requestJson<{ items: MoveView[] }>('/v1/moves'),
+  accept: (id: string) =>
+    requestJson<MoveView>(`/v1/moves/${encodeURIComponent(id)}/accept`, { method: 'POST', body: '{}' }),
+  cancel: (id: string, reason?: string) =>
+    requestJson<MoveView & { refunded_paise: number }>(`/v1/moves/${encodeURIComponent(id)}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify(reason ? { reason } : {}),
+    }),
+};
 
 /** Bearer header for the signed-in user; the API rejects mutating calls without it. */
 async function authHeaders(): Promise<Record<string, string>> {
