@@ -13,6 +13,8 @@ export async function driverRoutes(app: FastifyInstance) {
   const store = app.store ?? defaultStore;
   // Every driver route needs a verified driver identity; it is never taken from headers/body.
   const driverOnly = { preHandler: app.requireRole('driver') };
+  // Accepting and progressing trips additionally needs an admin-approved Aadhaar verification.
+  const verifiedDriverOnly = { preHandler: app.requireVerifiedDriver };
 
   // POST /v1/driver/status
   app.post(
@@ -29,6 +31,13 @@ export async function driverRoutes(app: FastifyInstance) {
 
       const driverId = request.user!.id;
 
+      // Going online puts a driver in the dispatch pool, so it needs the same gate as taking a job.
+      // Going offline is always allowed.
+      if (parseResult.data.is_online) {
+        const blocked = await app.requireVerifiedDriver(request, reply);
+        if (reply.sent) return blocked;
+      }
+
       const updated = store.updateDriverStatus(driverId, parseResult.data);
       return reply.status(200).send(updated);
     }
@@ -37,7 +46,7 @@ export async function driverRoutes(app: FastifyInstance) {
   // POST /v1/driver/bookings/:id/accept
   app.post<{ Params: BookingParams }>(
     '/v1/driver/bookings/:id/accept',
-    driverOnly,
+    verifiedDriverOnly,
     async (request, reply) => {
       const { id } = request.params;
       const driverId = request.user!.id;
@@ -54,7 +63,7 @@ export async function driverRoutes(app: FastifyInstance) {
   // POST /v1/driver/bookings/:id/transition
   app.post<{ Params: BookingParams }>(
     '/v1/driver/bookings/:id/transition',
-    driverOnly,
+    verifiedDriverOnly,
     async (request, reply) => {
       const { id } = request.params;
       const parseResult = transitionBookingSchema.safeParse(request.body);

@@ -90,3 +90,36 @@ export const onboardingStatusResponseSchema = z.object({
   }),
 });
 
+// ---------- Driver verification (manual Aadhaar review) ----------
+
+export const driverVerificationStatusSchema = z.enum(['not_submitted', 'pending_review', 'approved', 'rejected']);
+
+export const driverDocumentKindSchema = z.enum(['aadhaar_front', 'aadhaar_back']);
+
+/** Indian vehicle registration, e.g. KA01AB1234, KA-01-AB-1234 or 22BH1234AA. Spaces and dashes are ignored. */
+export const vehicleRegistrationSchema = z
+  .string()
+  .transform((v) => v.toUpperCase().replace(/[\s-]/g, ''))
+  .pipe(
+    z
+      .string()
+      .regex(/^([A-Z]{2}\d{1,2}[A-Z]{0,3}\d{4}|\d{2}BH\d{4}[A-Z]{1,2})$/, 'Enter a valid vehicle registration number')
+  );
+
+export const driverVerificationSubmitSchema = z.object({
+  full_name: z.string().trim().min(2, 'Enter your full name as on Aadhaar'),
+  // The full number is checked for shape only. The API keeps just the last 4 digits.
+  aadhaar_number: z
+    .string()
+    .transform((v) => v.replace(/\s/g, ''))
+    .pipe(z.string().regex(/^[2-9]\d{11}$/, 'Aadhaar must be 12 digits and cannot start with 0 or 1')),
+  aadhaar_front_path: z.string().min(1),
+  aadhaar_back_path: z.string().min(1),
+  vehicle_type: vehicleTypeSchema,
+  vehicle_registration_number: vehicleRegistrationSchema,
+});
+
+export const driverVerificationRejectSchema = z.object({
+  reason: z.string().trim().min(5, 'Give the driver a reason of at least 5 characters'),
+});
+

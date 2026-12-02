@@ -3,12 +3,18 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { buildApp } from '../src/app.js';
 import { MemoryStore } from '../src/store/memory-store.js';
+import { MemoryDriverVerificationRepo } from '../src/store/driver-verification.js';
 
 test('Gateway API Integration Suite', async (t) => {
   const store = new MemoryStore();
   process.env.RAZORPAY_KEY_ID = 'rzp_test_unit';
   process.env.RAZORPAY_KEY_SECRET = 'unit_test_secret';
-  const app = buildApp({ store, logger: false, allowTestTokens: true });
+  // Both test drivers are admin-approved so the trip-lifecycle tests get past the verification gate
+  // (the gate itself is covered in driver-verification.test.ts).
+  const verifications = new MemoryDriverVerificationRepo();
+  verifications.seed('driver-blr-1', { status: 'approved' });
+  verifications.seed('driver-blr-2', { status: 'approved' });
+  const app = buildApp({ store, verifications, logger: false, allowTestTokens: true });
 
   // Fake Razorpay Orders API so no test ever touches the network
   const realFetch = globalThis.fetch;

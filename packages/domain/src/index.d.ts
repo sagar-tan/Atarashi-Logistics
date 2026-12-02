@@ -107,3 +107,30 @@ export interface OnboardingStatusResponse {
 }
 export declare const onboardingStatusResponseSchema: z.ZodType<OnboardingStatusResponse>;
 
+// ---------- Driver verification (manual Aadhaar review) ----------
+
+export type DriverVerificationStatus = 'not_submitted' | 'pending_review' | 'approved' | 'rejected';
+export declare const driverVerificationStatusSchema: z.ZodType<DriverVerificationStatus>;
+
+export type DriverDocumentKind = 'aadhaar_front' | 'aadhaar_back';
+export declare const driverDocumentKindSchema: z.ZodType<DriverDocumentKind>;
+
+/** Normalises to upper case without spaces or dashes, e.g. "KA01AB1234". */
+export declare const vehicleRegistrationSchema: z.ZodType<string, string>;
+
+export interface DriverVerificationSubmitInput {
+  full_name: string;
+  /** Validated for shape only; the API stores the last 4 digits. */
+  aadhaar_number: string;
+  aadhaar_front_path: string;
+  aadhaar_back_path: string;
+  vehicle_type: VehicleType;
+  vehicle_registration_number: string;
+}
+export declare const driverVerificationSubmitSchema: z.ZodType<DriverVerificationSubmitInput, DriverVerificationSubmitInput>;
+
+export interface DriverVerificationRejectInput {
+  reason: string;
+}
+export declare const driverVerificationRejectSchema: z.ZodType<DriverVerificationRejectInput>;
+
