@@ -94,6 +94,8 @@ export function MovesSection({ refreshKey = 0 }: MovesSectionProps) {
         ? `${rupees(amount)} will be paid from your Atarashi wallet now. It counts towards the quote of ${rupees(
             m.quote_paise ?? 0
           )}; the rest is paid after the move.`
+        : m.payment_method === 'cash'
+        ? `Confirm your move for ${rupees(m.quote_paise ?? 0)}, paid in cash after the move.`
         : `Confirm your move for ${rupees(m.quote_paise ?? 0)}, paid after the move.`;
     Alert.alert('Accept quote?', message, [
       { text: 'Not now', style: 'cancel' },
@@ -211,7 +213,9 @@ export function MovesSection({ refreshKey = 0 }: MovesSectionProps) {
               <Text style={styles.address} numberOfLines={1}>
                 To {m.drop.address}
               </Text>
-              <Text style={styles.meta}>{m.item_count} items</Text>
+              <Text style={styles.meta}>
+                {m.item_count} items · {m.payment_method === 'cash' ? 'Cash after the move' : 'Wallet booking amount'}
+              </Text>
 
               <View style={styles.moneyRow}>
                 <Text style={styles.moneyLabel}>{m.quote_paise != null ? 'Quote' : 'Estimate'}</Text>

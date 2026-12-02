@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import { adminApi, ApiError, type MoveAccess, type MoveDetail, type MoveRow, type MoveStatus } from '../lib/api';
+import {
+  adminApi,
+  ApiError,
+  type MoveAccess,
+  type MoveCityRow,
+  type MoveDetail,
+  type MoveRow,
+  type MoveStatus,
+} from '../lib/api';
 
 const TABS: { key: string; label: string }[] = [
   { key: 'requested', label: 'New requests' },
@@ -56,6 +64,8 @@ function formatDate(iso: string) {
  */
 export function MoveRequests() {
   const [tab, setTab] = useState('requested');
+  const [city, setCity] = useState('');
+  const [cities, setCities] = useState<MoveCityRow[]>([]);
   const [rows, setRows] = useState<MoveRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -77,7 +87,7 @@ export function MoveRequests() {
     setLoading(true);
     setError(null);
     try {
-      const res = await adminApi.listMoves(tab);
+      const res = await adminApi.listMoves(tab, city || undefined);
       setRows(res.items);
     } catch (e) {
       setError(
@@ -90,7 +100,17 @@ export function MoveRequests() {
     } finally {
       setLoading(false);
     }
-  }, [tab]);
+  }, [tab, city]);
+
+  // The city list only feeds the filter and labels; the queue still loads if it fails.
+  useEffect(() => {
+    adminApi
+      .listMoveCities()
+      .then((res) => setCities(res.items))
+      .catch(() => setCities([]));
+  }, []);
+
+  const cityName = (id: string) => cities.find((c) => c.id === id)?.name ?? id;
 
   useEffect(() => {
     // Fetching the queue is synchronising with an external system; the loading flag is set inside load().
@@ -140,7 +160,7 @@ export function MoveRequests() {
     const q = toPaise(quote);
     if (q == null || q < 100) return setDetailError('Enter the quote in rupees, e.g. 4500.');
     let booking: number | undefined;
-    if (bookingAmount.trim() !== '') {
+    if (selected.payment_method === 'wallet' && bookingAmount.trim() !== '') {
       const b = toPaise(bookingAmount);
       if (b == null) return setDetailError('Booking amount must be a number of rupees, or leave it empty for the standard 10%.');
       booking = b;
@@ -197,6 +217,28 @@ export function MoveRequests() {
         </button>
       </section>
 
+      <div className="move-toolbar">
+        <label>
+          City
+          <select
+            value={city}
+            onChange={(e) => {
+              setCity(e.target.value);
+              setSelected(null);
+            }}
+          >
+            <option value="">All cities</option>
+            {cities.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+                {c.active ? '' : ' (switched off)'}
+                {c.cash_on_delivery_enabled ? '' : ' · no cash'}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
       <div className="review-tabs move-tabs" role="tablist">
         {TABS.map((t) => (
           <button
@@ -243,7 +285,8 @@ export function MoveRequests() {
                 <div>
                   <strong>{r.customer?.full_name ?? 'Customer'}</strong>
                   <small className="no-caps">
-                    {slotLabel(r)} · {r.item_count} items
+                    {cityName(r.city_id)} · {slotLabel(r)} · {r.item_count} items
+                    {r.payment_method === 'cash' ? ' · cash' : ''}
                   </small>
                 </div>
                 <div className="review-row-meta">
@@ -274,6 +317,18 @@ export function MoveRequests() {
               </div>
 
               <dl className="review-facts">
+                <div>
+                  <dt>City</dt>
+                  <dd>{cityName(selected.city_id)}</dd>
+                </div>
+                <div>
+                  <dt>Payment</dt>
+                  <dd>
+                    {selected.payment_method === 'cash'
+                      ? 'Cash after the move (no booking amount)'
+                      : 'Wallet booking amount, rest after the move'}
+                  </dd>
+                </div>
                 <div>
                   <dt>Slot</dt>
                   <dd>{slotLabel(selected)}</dd>
@@ -384,15 +439,17 @@ export function MoveRequests() {
                       Quote (₹)
                       <input value={quote} onChange={(e) => setQuote(e.target.value)} inputMode="decimal" />
                     </label>
-                    <label>
-                      Booking amount (₹)
-                      <input
-                        value={bookingAmount}
-                        onChange={(e) => setBookingAmount(e.target.value)}
-                        placeholder="Standard 10%"
-                        inputMode="decimal"
-                      />
-                    </label>
+                    {selected.payment_method === 'wallet' && (
+                      <label>
+                        Booking amount (₹)
+                        <input
+                          value={bookingAmount}
+                          onChange={(e) => setBookingAmount(e.target.value)}
+                          placeholder="Standard 10%"
+                          inputMode="decimal"
+                        />
+                      </label>
+                    )}
                   </div>
                   <textarea
                     rows={2}
@@ -415,8 +472,9 @@ export function MoveRequests() {
                     </button>
                   </div>
                   <p className="hint">
-                    Leave the booking amount empty for the standard rule (10%, ₹499 to ₹2,000). Enter 0 to waive it; you
-                    can then confirm the move yourself.
+                    {selected.payment_method === 'cash'
+                      ? 'Cash move: there is no booking amount. The customer confirms by accepting the quote and pays in cash after the move.'
+                      : "Leave the booking amount empty for the city's standard rule. Enter 0 to waive it; you can then confirm the move yourself."}
                   </p>
                 </div>
               )}

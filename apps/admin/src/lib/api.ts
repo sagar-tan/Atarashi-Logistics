@@ -34,9 +34,19 @@ export type MoveStatus =
 
 export type MoveAccess = 'lift' | 'no_lift' | 'ground_floor';
 
+export interface MoveCityRow {
+  id: string;
+  name: string;
+  state: string;
+  active: boolean;
+  cash_on_delivery_enabled: boolean;
+}
+
 export interface MoveRow {
   id: string;
   status: MoveStatus;
+  city_id: string;
+  payment_method: 'wallet' | 'cash';
   customer_id: string;
   customer: { full_name: string | null; phone: string | null } | null;
   pickup: { address: string; floor: number; access: MoveAccess };
@@ -121,7 +131,11 @@ export const adminApi = {
     }),
 
   // Packers & Movers ops queue. filter: 'open' | 'all' | a single status.
-  listMoves: (filter: string) => request<{ items: MoveRow[] }>(`/v1/admin/moves?status=${encodeURIComponent(filter)}`),
+  listMoves: (filter: string, city?: string) =>
+    request<{ items: MoveRow[] }>(
+      `/v1/admin/moves?status=${encodeURIComponent(filter)}${city ? `&city=${encodeURIComponent(city)}` : ''}`
+    ),
+  listMoveCities: () => request<{ items: MoveCityRow[] }>('/v1/admin/move-cities'),
   getMove: (id: string) => request<MoveDetail>(`/v1/admin/moves/${encodeURIComponent(id)}`),
   quoteMove: (id: string, body: { quote_paise: number; booking_amount_paise?: number; note?: string }) =>
     request<MoveDetail>(`/v1/admin/moves/${encodeURIComponent(id)}/quote`, { method: 'POST', body: JSON.stringify(body) }),

@@ -13,6 +13,7 @@ import type {
   MoveEstimateLine,
   MoveOptions,
   MovePacking,
+  MovePaymentMethod,
   MoveStatus,
   VehicleType,
 } from '@atarashi/domain';
@@ -66,6 +67,8 @@ export interface WalletSummary {
 export interface MoveView {
   id: string;
   status: MoveStatus;
+  city_id: string;
+  payment_method: MovePaymentMethod;
   pickup: { address: string; floor: number; access: MoveAccess };
   drop: { address: string; floor: number; access: MoveAccess };
   items: { item_id: string; name: string; quantity: number; weight_kg: number }[];
@@ -137,7 +140,9 @@ async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> 
 
 /** Packers & Movers. These never fall back to made-up data: callers show the error and a retry. */
 export const movesApi = {
-  options: () => requestJson<MoveOptions>('/v1/moves/options'),
+  /** Open cities plus dates, prices and slots for `cityId` (or the first open city). */
+  options: (cityId?: string) =>
+    requestJson<MoveOptions>(`/v1/moves/options${cityId ? `?city=${encodeURIComponent(cityId)}` : ''}`),
   estimate: (input: MoveEstimateInput) =>
     requestJson<MoveEstimate>('/v1/moves/estimate', { method: 'POST', body: JSON.stringify(input) }),
   create: (input: CreateMoveInput) =>

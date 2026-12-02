@@ -24,6 +24,7 @@ import {
   type MoveEstimate,
   type MoveEstimateInput,
   type MoveOptions,
+  type MovePaymentMethod,
 } from '@atarashi/domain';
 import {
   ActivityIndicator,
@@ -189,8 +190,14 @@ function buildFaqs(opts: MoveOptions | null) {
         : 'Yes. When you accept the final quote, a small booking amount is paid from your Atarashi wallet. It counts towards your bill, and the rest is paid after the move.',
     },
     {
+      question: 'Can I pay in cash?',
+      answer: opts?.city?.cash_on_delivery_enabled
+        ? `Yes, in ${opts.city.name} you can choose to pay the whole bill in cash after the move. There is no booking amount with cash.`
+        : 'Cash payment is not available in this city right now. You can pay the booking amount from your wallet and the rest after the move.',
+    },
+    {
       question: 'Can I cancel?',
-      answer: `Yes, from the Activity tab until the move starts. If you cancel at least ${cancelHours} hours before your slot, the booking amount goes back to your wallet. Cancelling later keeps the booking amount. If we cancel, you always get it back.`,
+      answer: `Yes, from the Activity tab until the move starts. If you cancel at least ${cancelHours} hours before your slot, any booking amount you paid goes back to your wallet. Cancelling later keeps the booking amount. If we cancel, you always get it back.`,
     },
   ];
 }
@@ -268,6 +275,9 @@ export function PackersMoversModal({
 
   // Step 3: Schedule state. Dates, prices and open slots come from the API.
   const [options, setOptions] = useState<MoveOptions | null>(null);
+  // Served city. null until the first options response picks the default open city.
+  const [cityId, setCityId] = useState<string | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState<MovePaymentMethod>('wallet');
   const [optionsError, setOptionsError] = useState<string | null>(null);
   const [optionsLoading, setOptionsLoading] = useState(false);
   const [optionsAttempt, setOptionsAttempt] = useState(0);
@@ -308,10 +318,13 @@ export function PackersMoversModal({
     setOptionsLoading(true);
     setOptionsError(null);
     movesApi
-      .options()
+      .options(cityId ?? undefined)
       .then((o) => {
         if (cancelled) return;
         setOptions(o);
+        if (!cityId && o.city) setCityId(o.city.id);
+        // Cash can be switched off per city: fall back to wallet when it is.
+        if (!o.city?.cash_on_delivery_enabled) setPaymentMethod('wallet');
         setSelectedDate((prev) => (prev && o.dates.some((d) => d.date === prev) ? prev : o.dates[0]?.date ?? null));
       })
       .catch((e: Error) => !cancelled && setOptionsError(e.message))
@@ -319,7 +332,8 @@ export function PackersMoversModal({
     return () => {
       cancelled = true;
     };
-  }, [visible, optionsAttempt]);
+    // cityId is read on purpose: picking a city reloads that city's dates and prices.
+  }, [visible, optionsAttempt, cityId]);
 
   // Keep the chosen slot valid for the chosen date.
   useEffect(() => {
@@ -388,8 +402,9 @@ export function PackersMoversModal({
   // ==========================================
 
   const estimateInput: MoveEstimateInput | null = useMemo(() => {
-    if (!selectedDate || selectedItemsList.length === 0) return null;
+    if (!selectedDate || !cityId || selectedItemsList.length === 0) return null;
     return {
+      city_id: cityId,
       pickup: { address: pickupAddr.trim(), floor: floorNumber(pickupFloor), access: pickupAccessibility },
       drop: { address: dropAddr.trim(), floor: floorNumber(dropFloor), access: dropAccessibility },
       items: selectedItemsList.map((i) => ({ item_id: i.id, quantity: i.quantity })),
@@ -400,6 +415,7 @@ export function PackersMoversModal({
     };
   }, [
     selectedDate,
+    cityId,
     selectedItemsList,
     pickupAddr,
     pickupFloor,
@@ -456,6 +472,10 @@ export function PackersMoversModal({
   };
 
   const step1Valid = () => {
+    if (!cityId || !options?.city) {
+      setStep1Error('Choose your city first.');
+      return false;
+    }
     if (pickupAddr.trim().length < MIN_ADDRESS_LENGTH || dropAddr.trim().length < MIN_ADDRESS_LENGTH) {
       setStep1Error('Enter the full pickup and drop addresses, including flat or house number.');
       return false;
@@ -504,6 +524,7 @@ export function PackersMoversModal({
       const move = await movesApi.create({
         ...estimateInput,
         slot_start_hour: selectedHour,
+        payment_method: paymentMethod,
         client_request_id: requestIdRef.current,
       });
       resetForm();
@@ -554,6 +575,67 @@ export function PackersMoversModal({
       showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
     >
+      {/* City: only cities Atarashi serves (config-driven, from the API) */}
+      <View style={styles.locationCard}>
+        <View style={styles.cardHeaderRow}>
+          <View style={[styles.dotBadge, { backgroundColor: colors.primary }]}>
+            <Building2 size={14} color={colors.dark} />
+          </View>
+          <Text style={styles.cardSectionTitle}>YOUR CITY</Text>
+        </View>
+        {optionsLoading && !options && (
+          <View style={styles.inlineStatusRow}>
+            <ActivityIndicator size="small" color={colors.dark} />
+            <Text style={styles.inlineStatusText}>Loading cities…</Text>
+          </View>
+        )}
+        {optionsError && !options && (
+          <View style={styles.inlineErrorCard}>
+            <CircleAlert size={16} color={colors.error} />
+            <Text style={styles.inlineErrorText}>{optionsError}</Text>
+            <TouchableOpacity
+              style={styles.retryPill}
+              onPress={() => setOptionsAttempt((n) => n + 1)}
+              accessibilityRole="button"
+            >
+              <RotateCcw size={13} color={colors.dark} />
+              <Text style={styles.retryPillText}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+        {options && options.cities.length === 0 && (
+          <Text style={styles.inlineStatusText}>
+            House shifting is not open in any city yet. Please check again soon.
+          </Text>
+        )}
+        {options && options.cities.length > 0 && (
+          <View style={styles.horizontalChipsRow}>
+            {options.cities.map((c) => {
+              const isSelected = cityId === c.id;
+              return (
+                <TouchableOpacity
+                  key={`city-${c.id}`}
+                  style={[styles.chipPill, isSelected && styles.chipPillActive]}
+                  onPress={() => {
+                    if (c.id !== cityId) {
+                      setCityId(c.id);
+                      setEstimate(null);
+                    }
+                  }}
+                  activeOpacity={0.8}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: isSelected }}
+                >
+                  <Text style={[styles.chipPillText, isSelected && styles.chipPillTextActive]}>
+                    {c.name}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
+      </View>
+
       {/* Intro Hero Banner */}
       <View style={styles.heroBanner}>
         <View style={styles.heroBannerIconWrap}>
@@ -1378,6 +1460,51 @@ export function PackersMoversModal({
         </View>
       </TouchableOpacity>
 
+      {/* Payment: wallet booking amount, or cash after the move where the city allows it */}
+      <View style={[styles.sectionHeaderRow, { marginTop: 24 }]}>
+        <CheckCircle2 size={18} color={colors.primaryDark} />
+        <Text style={styles.step3SectionTitle}>Payment</Text>
+      </View>
+
+      {(['wallet', 'cash'] as MovePaymentMethod[]).map((method, idx) => {
+        const cashOff = method === 'cash' && !options?.city?.cash_on_delivery_enabled;
+        const isSelected = paymentMethod === method && !cashOff;
+        return (
+          <TouchableOpacity
+            key={`pay-${method}`}
+            style={[
+              styles.packingCard,
+              isSelected && styles.packingCardActive,
+              cashOff && styles.slotRadioCardDisabled,
+              idx > 0 && { marginTop: 10 },
+            ]}
+            onPress={() => !cashOff && setPaymentMethod(method)}
+            disabled={cashOff}
+            activeOpacity={0.85}
+            accessibilityRole="radio"
+            accessibilityState={{ selected: isSelected, disabled: cashOff }}
+          >
+            <View style={styles.packingCardHeader}>
+              <View style={styles.slotRadioLeft}>
+                <View style={[styles.radioCircle, isSelected && styles.radioCircleActive]}>
+                  {isSelected && <View style={styles.radioDotInner} />}
+                </View>
+                <Text style={styles.packingTitle}>
+                  {method === 'wallet' ? 'Booking amount from wallet' : 'Cash after the move'}
+                </Text>
+              </View>
+            </View>
+            <Text style={styles.packingDescription}>
+              {method === 'wallet'
+                ? 'Pay a small booking amount from your Atarashi wallet when you accept the quote. It locks your slot and counts towards the bill.'
+                : cashOff
+                ? `Not available in ${options?.city?.name ?? 'this city'} right now.`
+                : 'No booking amount. Pay the whole bill in cash once your goods are delivered.'}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
+
       {/* Fare Summary: every line comes from the API estimate */}
       <View style={styles.fareBreakdownCard}>
         <Text style={styles.breakdownHeaderTitle}>Price Estimate</Text>
@@ -1433,10 +1560,11 @@ export function PackersMoversModal({
             <View style={styles.paymentTermsCallout}>
               <CheckCircle2 size={16} color={colors.primaryDark} />
               <Text style={styles.paymentTermsText}>
-                Nothing to pay now. Our team reviews your request and sends the
-                final quote. When you accept it, a booking amount (about{' '}
-                {rupees(estimate.booking_amount_paise)} for this estimate) is paid
-                from your Atarashi wallet. The rest is paid after the move.
+                {paymentMethod === 'cash'
+                  ? 'Nothing to pay now. Our team reviews your request and sends the final quote. Accept it to confirm, then pay the whole amount in cash after the move.'
+                  : `Nothing to pay now. Our team reviews your request and sends the final quote. When you accept it, a booking amount (about ${rupees(
+                      estimate.booking_amount_paise
+                    )} for this estimate) is paid from your Atarashi wallet. The rest is paid after the move.`}
               </Text>
             </View>
           </>
