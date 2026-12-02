@@ -3,6 +3,9 @@
   "compilerOptions": {
     "strict": true,
     "paths": {
+      "@msg91comm/sendotp-react-native": [
+        "./src/types/msg91.d.ts"
+      ],
       "@/*": [
         "./src/*"
       ],
@@ -11,5 +14,12 @@
       ]
     }
   },
-  "include": ["src/app/**/*.tsx", "src/lib/**/*.ts", ".expo/types/**/*.ts", "expo-env.d.ts"]
+  "include": [
+    "src/app/**/*.tsx",
+    "src/lib/**/*.ts",
+    "src/context/**/*.tsx",
+    "src/types/**/*.d.ts",
+    ".expo/types/**/*.ts",
+    "expo-env.d.ts"
+  ]
 }
