@@ -129,7 +129,7 @@ export function MovesSection({ refreshKey = 0 }: MovesSectionProps) {
         ? 'Nothing has been paid, so there is nothing to refund.'
         : m.cancel_refund_eligible
         ? `Your booking amount of ${rupees(paid)} will go back to your wallet.`
-        : `It is less than 24 hours to your slot, so the booking amount of ${rupees(paid)} will not be refunded.`;
+        : `Free cancellation ended at ${cutoffText(m.free_cancel_until)}, so the booking amount of ${rupees(paid)} will not be refunded.`;
     Alert.alert('Cancel this move?', refundText, [
       { text: 'Keep move', style: 'cancel' },
       {

@@ -182,7 +182,9 @@ function buildFaqs(opts: MoveOptions | null) {
     },
     {
       question: 'Is there a booking amount?',
-      answer: opts
+      answer: opts && opts.booking_amount_max_paise === 0
+        ? 'No booking amount is needed right now. You pay after the move.'
+        : opts
         ? `Yes. When you accept the final quote, a booking amount of ${share} of the quote (between ${min} and ${max}) is paid from your Atarashi wallet. It counts towards your bill, and the rest is paid after the move.`
         : 'Yes. When you accept the final quote, a small booking amount is paid from your Atarashi wallet. It counts towards your bill, and the rest is paid after the move.',
     },
