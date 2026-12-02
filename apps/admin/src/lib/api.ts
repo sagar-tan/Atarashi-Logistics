@@ -23,6 +23,62 @@ export interface VerificationDetail extends VerificationRow {
   documents: { aadhaar_front_url: string | null; aadhaar_back_url: string | null; expires_in_seconds: number };
 }
 
+export type MoveStatus =
+  | 'requested'
+  | 'quoted'
+  | 'confirmed'
+  | 'crew_assigned'
+  | 'in_progress'
+  | 'completed'
+  | 'cancelled';
+
+export type MoveAccess = 'lift' | 'no_lift' | 'ground_floor';
+
+export interface MoveRow {
+  id: string;
+  status: MoveStatus;
+  customer_id: string;
+  customer: { full_name: string | null; phone: string | null } | null;
+  pickup: { address: string; floor: number; access: MoveAccess };
+  drop: { address: string; floor: number; access: MoveAccess };
+  items: { item_id: string; name: string; quantity: number; weight_kg: number }[];
+  item_count: number;
+  total_weight_kg: number;
+  move_date: string;
+  slot_start_hour: number;
+  slot_start_at: string;
+  packing: 'superior' | 'none';
+  unpacking: boolean;
+  carpentry: boolean;
+  notes: string | null;
+  estimate_lines: { code: string; label: string; amount_paise: number }[];
+  estimate_paise: number;
+  quote_paise: number | null;
+  quote_note: string | null;
+  booking_amount_paise: number | null;
+  booking_amount_paid_paise: number;
+  booking_amount_refunded_paise: number;
+  balance_due_paise: number | null;
+  crew: { name: string | null; phone: string | null; size: number | null; vehicle_number: string | null } | null;
+  cancel_reason: string | null;
+  cancelled_by: 'customer' | 'admin' | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MoveHistoryEvent {
+  id: number;
+  from_status: MoveStatus | null;
+  to_status: MoveStatus;
+  actor_role: 'customer' | 'admin' | 'system';
+  note: string | null;
+  created_at: string;
+}
+
+export interface MoveDetail extends MoveRow {
+  history: MoveHistoryEvent[];
+}
+
 export class ApiError extends Error {
   readonly status: number;
   constructor(status: number, message: string) {
@@ -60,6 +116,26 @@ export const adminApi = {
     }),
   reject: (driverId: string, reason: string) =>
     request<VerificationRow>(`/v1/admin/driver-verifications/${encodeURIComponent(driverId)}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+
+  // Packers & Movers ops queue. filter: 'open' | 'all' | a single status.
+  listMoves: (filter: string) => request<{ items: MoveRow[] }>(`/v1/admin/moves?status=${encodeURIComponent(filter)}`),
+  getMove: (id: string) => request<MoveDetail>(`/v1/admin/moves/${encodeURIComponent(id)}`),
+  quoteMove: (id: string, body: { quote_paise: number; booking_amount_paise?: number; note?: string }) =>
+    request<MoveDetail>(`/v1/admin/moves/${encodeURIComponent(id)}/quote`, { method: 'POST', body: JSON.stringify(body) }),
+  assignCrew: (
+    id: string,
+    body: { crew_name: string; crew_phone?: string; crew_size?: number; vehicle_number?: string }
+  ) => request<MoveDetail>(`/v1/admin/moves/${encodeURIComponent(id)}/crew`, { method: 'POST', body: JSON.stringify(body) }),
+  setMoveStatus: (id: string, status: 'confirmed' | 'in_progress' | 'completed') =>
+    request<MoveDetail>(`/v1/admin/moves/${encodeURIComponent(id)}/status`, {
+      method: 'POST',
+      body: JSON.stringify({ status }),
+    }),
+  cancelMove: (id: string, reason: string) =>
+    request<MoveDetail & { refunded_paise: number }>(`/v1/admin/moves/${encodeURIComponent(id)}/cancel`, {
       method: 'POST',
       body: JSON.stringify({ reason }),
     }),

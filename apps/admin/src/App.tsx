@@ -4,6 +4,7 @@ import './App.css'
 import { supabase } from './lib/supabase'
 import { SignIn } from './components/SignIn'
 import { DriverVerifications } from './pages/DriverVerifications'
+import { MoveRequests } from './pages/MoveRequests'
 
 const stats = [
   { label: 'Active deliveries', value: '0', note: 'Live bookings', tone: 'green' },
@@ -15,6 +16,7 @@ const stats = [
 const NAV = [
   { hash: '#overview', icon: '◫', label: 'Overview' },
   { hash: '#bookings', icon: '↗', label: 'Bookings' },
+  { hash: '#moves', icon: '▣', label: 'Packers & Movers' },
   { hash: '#drivers', icon: '⌖', label: 'Driver verification' },
   { hash: '#customers', icon: '♧', label: 'Customers' },
   { hash: '#pricing', icon: '₹', label: 'Pricing & promos' },
@@ -78,7 +80,7 @@ function App() {
       </aside>
       <main className="main-content">
         <header className="topbar"><div className="breadcrumb">Workspace <span>/</span> <strong>{current.label}</strong></div></header>
-        {current.hash === '#drivers' ? <DriverVerifications /> : <Overview />}
+        {current.hash === '#drivers' ? <DriverVerifications /> : current.hash === '#moves' ? <MoveRequests /> : <Overview />}
       </main>
     </div>
   )
