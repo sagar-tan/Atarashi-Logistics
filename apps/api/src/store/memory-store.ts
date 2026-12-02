@@ -4,6 +4,13 @@ import type {
   CreateBookingInput,
   DriverStatusInput,
 } from '@atarashi/domain';
+import type { DeliveryOtpConfig } from '../config.js';
+import {
+  issueDeliveryOtp,
+  OTP_ERROR_HTTP,
+  verifyDeliveryOtp,
+  type DeliveryOtpState,
+} from '../lib/delivery-otp.js';
 
 export interface BookingRecord extends CreateBookingInput {
   id: string;
@@ -12,7 +19,8 @@ export interface BookingRecord extends CreateBookingInput {
   duration_mins: number;
   fare_paise: number;
   pickup_otp: string;
-  delivery_pin: string;
+  /** Issued at the drop-off (not at booking time); null until then. */
+  delivery_otp: DeliveryOtpState | null;
   status: BookingStatus;
   driver_id: string | null;
   created_at: string;
@@ -63,17 +71,27 @@ export interface UserProfileRecord {
 }
 
 export interface TransitionResult {
-
   success: boolean;
   booking?: BookingRecord;
   error?: string;
+  /** Machine-readable reason, e.g. OtpExpired, ResendTooSoon. */
+  code?: string;
+  attempts_remaining?: number;
+  retry_after_seconds?: number;
   statusCode: number;
 }
 
+export interface OtpContext {
+  otp: DeliveryOtpConfig;
+  now: number;
+}
+
 /** Drivers must never see the handover codes: they have to ask the customer for them. */
-export function withoutHandoverCodes(b: BookingRecord): Omit<BookingRecord, 'pickup_otp' | 'delivery_pin'> {
-  const { pickup_otp: _otp, delivery_pin: _pin, ...rest } = b;
-  return rest;
+export function withoutHandoverCodes(b: BookingRecord): Omit<BookingRecord, 'pickup_otp' | 'delivery_otp'> & {
+  delivery_otp_expires_at: string | null;
+} {
+  const { pickup_otp: _otp, delivery_otp, ...rest } = b;
+  return { ...rest, delivery_otp_expires_at: delivery_otp?.expires_at ?? null };
 }
 
 export class MemoryStore {
@@ -100,7 +118,6 @@ export class MemoryStore {
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
     const pickupOtp = this.generate4DigitCode();
-    const deliveryPin = this.generate4DigitCode();
 
     const booking: BookingRecord = {
       ...data,
@@ -110,7 +127,7 @@ export class MemoryStore {
       duration_mins: durationMins,
       fare_paise: farePaise,
       pickup_otp: pickupOtp,
-      delivery_pin: deliveryPin,
+      delivery_otp: null,
       status: 'pending',
       driver_id: null,
       created_at: now,
@@ -127,6 +144,48 @@ export class MemoryStore {
 
   public listBookings(): BookingRecord[] {
     return Array.from(this.bookings.values());
+  }
+
+  public listPendingBookings(): BookingRecord[] {
+    return this.listBookings().filter((b) => b.status === 'pending');
+  }
+
+  /**
+   * Issues (or re-issues) the delivery OTP once the driver is at the drop-off.
+   * Only the assigned driver, only while the booking is in transit.
+   */
+  public issueDeliveryOtp(id: string, driverId: string, ctx: OtpContext): TransitionResult {
+    const booking = this.bookings.get(id);
+    if (!booking || booking.driver_id !== driverId) {
+      return { success: false, error: 'Booking not found', statusCode: 404 };
+    }
+    if (booking.status !== 'in_transit') {
+      return {
+        success: false,
+        error: `Delivery OTP can only be sent while the booking is in transit (status is '${booking.status}').`,
+        statusCode: 409,
+      };
+    }
+    const result = issueDeliveryOtp(booking.delivery_otp, ctx.otp, ctx.now);
+    if (!result.ok) {
+      return result.error === 'ResendTooSoon'
+        ? {
+            success: false,
+            code: result.error,
+            error: `Wait ${result.retry_after_seconds}s before sending another OTP.`,
+            retry_after_seconds: result.retry_after_seconds,
+            statusCode: 429,
+          }
+        : {
+            success: false,
+            code: result.error,
+            error: 'OTP resend limit reached. Contact support to close this delivery.',
+            statusCode: 429,
+          };
+    }
+    booking.delivery_otp = result.state;
+    booking.updated_at = new Date(ctx.now).toISOString();
+    return { success: true, booking, statusCode: 200 };
   }
 
   public acceptBooking(id: string, driverId: string): TransitionResult {
@@ -156,7 +215,8 @@ export class MemoryStore {
     id: string,
     targetStatus: 'picked_up' | 'in_transit' | 'completed' | 'cancelled',
     code: string | undefined,
-    driverId: string
+    driverId: string,
+    ctx: OtpContext
   ): TransitionResult {
     const booking = this.bookings.get(id);
     if (!booking) {
@@ -234,11 +294,17 @@ export class MemoryStore {
           statusCode: 400,
         };
       }
-      if (!code || code !== booking.delivery_pin) {
+      // The job is not complete until the customer's delivery OTP is entered correctly.
+      const check = verifyDeliveryOtp(booking.delivery_otp, code, ctx.otp, ctx.now);
+      if (!check.ok) {
+        if (check.state) booking.delivery_otp = check.state; // persist the attempt counter
+        const http = OTP_ERROR_HTTP[check.error];
         return {
           success: false,
-          error: 'Invalid or missing delivery PIN',
-          statusCode: 400,
+          code: check.error,
+          error: http.message,
+          attempts_remaining: check.attempts_remaining,
+          statusCode: http.status,
         };
       }
       booking.status = 'completed';
@@ -257,13 +323,14 @@ export class MemoryStore {
 
   public updateDriverStatus(
     driverId: string,
-    status: DriverStatusInput
+    status: DriverStatusInput,
+    at: number = Date.now()
   ): DriverStatusRecord {
     const record: DriverStatusRecord = {
       ...status,
       heading: status.heading ?? 0,
       driver_id: driverId,
-      updated_at: new Date().toISOString(),
+      updated_at: new Date(at).toISOString(),
     };
     this.driverStatuses.set(driverId, record);
     return record;

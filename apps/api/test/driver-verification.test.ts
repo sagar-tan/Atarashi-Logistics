@@ -122,7 +122,7 @@ test('verification gate: unverified drivers cannot go online, accept or progress
 
   await t.test('approved driver passes the gate', async () => {
     const { app, verifications } = setup();
-    verifications.seed('d1', { status: 'approved' });
+    verifications.seed('d1', { status: 'approved', vehicle_type: 'bike' });
     const bookingId = await createBooking(app);
     const online = await app.inject({
       method: 'POST',

@@ -40,6 +40,8 @@ declare module 'fastify' {
     verifications: DriverVerificationRepo;
     documents: DocumentStorage;
     config: ApiConfig;
+    /** Current time in ms. Injectable so expiry and cooldown rules can be tested. */
+    now: () => number;
     requireRole: (role: string) => PreHandler;
     /** Driver role AND an admin-approved Aadhaar verification. Re-checked on every request. */
     requireVerifiedDriver: PreHandler;
@@ -55,6 +57,7 @@ export interface AppOptions extends FastifyServerOptions {
   verifications?: DriverVerificationRepo;
   documents?: DocumentStorage;
   config?: Partial<ApiConfig>;
+  now?: () => number;
   /**
    * Accept `test-*` bearer tokens as fake identities. Test suites only: it is
    * never read from the environment, so a deployed server cannot enable it.
@@ -92,6 +95,7 @@ export function buildApp(opts: AppOptions = {}) {
     verifications: injectedVerifications,
     documents: injectedDocuments,
     config: configOverrides,
+    now = Date.now,
     ...fastifyOpts
   } = opts;
   const app = Fastify({
@@ -118,6 +122,7 @@ export function buildApp(opts: AppOptions = {}) {
   app.decorate('store', store);
   app.decorate('supabase', supabaseClient);
   app.decorate('config', { ...loadConfig(), ...configOverrides });
+  app.decorate('now', now);
   app.decorate(
     'verifications',
     injectedVerifications ??
