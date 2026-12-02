@@ -139,6 +139,10 @@ export const moveStatusSchema = z.enum([
 
 export const moveAccessSchema = z.enum(['lift', 'no_lift', 'ground_floor']);
 export const movePackingSchema = z.enum(['superior', 'none']);
+/** 'wallet': booking amount from the wallet when accepting the quote. 'cash': whole bill in cash after the move. */
+export const movePaymentMethodSchema = z.enum(['wallet', 'cash']);
+/** Served city id (a row in move_cities), e.g. 'greater_noida'. */
+export const moveCityIdSchema = z.string().regex(/^[a-z0-9_]{2,40}$/, 'Pick a city we serve');
 export const moveItemCategorySchema = z.enum(['hall', 'bedroom', 'kitchen', 'others']);
 
 /** Highest floor value accepted. 5 means "5th floor or above"; ops can adjust the quote for taller buildings. */
@@ -199,6 +203,7 @@ export const moveItemSchema = z.object({
 });
 
 const moveEstimateShape = {
+  city_id: moveCityIdSchema,
   pickup: moveLocationSchema,
   drop: moveLocationSchema,
   items: z
@@ -222,6 +227,7 @@ export const createMoveSchema = z.object({
     .number()
     .int()
     .refine((h) => MOVE_SLOT_START_HOURS.includes(h), 'Pick one of the listed slots'),
+  payment_method: movePaymentMethodSchema,
   notes: z.string().trim().max(500).optional(),
   /** Client-generated id so a retried submit cannot create a second move. */
   client_request_id: z.string().trim().min(8).max(64).optional(),

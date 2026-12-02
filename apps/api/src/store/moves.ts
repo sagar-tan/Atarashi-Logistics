@@ -1,7 +1,7 @@
 /**
  * Packers & Movers persistence.
  *
- * Production writes straight to Supabase (move_requests, move_request_events, move_pricing) with the
+ * Production writes straight to Supabase (move_requests, move_request_events, move_cities) with the
  * service key; the in-memory implementation exists for tests and local runs without a key. Both apply
  * the same rules:
  *  - every status change is conditional on the expected current status (no lost updates), and
@@ -10,9 +10,9 @@
  */
 import crypto from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { MoveAccess, MoveEstimateLine, MovePacking, MoveStatus } from '@atarashi/domain';
+import type { MoveAccess, MoveEstimateLine, MovePacking, MovePaymentMethod, MoveStatus } from '@atarashi/domain';
 import type { MemoryStore } from './memory-store.js';
-import { DEFAULT_MOVE_PRICING, type MovePricing } from '../lib/move-pricing.js';
+import { DEFAULT_MOVE_CITIES, type MoveCityConfig } from '../lib/move-pricing.js';
 
 export type MoveActorRole = 'customer' | 'admin' | 'system';
 
@@ -27,6 +27,8 @@ export interface MoveRecord {
   id: string;
   customer_id: string;
   status: MoveStatus;
+  city_id: string;
+  payment_method: MovePaymentMethod;
   pickup_address: string;
   pickup_floor: number;
   pickup_access: MoveAccess;
@@ -156,7 +158,9 @@ export interface CancelRequest {
 }
 
 export interface MoveRepo {
-  getPricing(): Promise<MovePricing>;
+  /** Every city, active or not, in display order. Customers only ever see the active ones. */
+  listCities(): Promise<MoveCityConfig[]>;
+  getCity(id: string): Promise<MoveCityConfig | null>;
   create(move: NewMove, actor: MoveActor): Promise<MoveRecord>;
   get(id: string): Promise<MoveRecord | null>;
   findByClientRequest(customerId: string, clientRequestId: string): Promise<MoveRecord | null>;
@@ -178,7 +182,8 @@ export class MemoryMoveRepo implements MoveRepo {
   private moves = new Map<string, MoveRecord>();
   private history: MoveEvent[] = [];
   private nextEventId = 1;
-  public pricing: MovePricing = { ...DEFAULT_MOVE_PRICING };
+  /** Tests may change prices or switch cities and cash on/off here. */
+  public cities: MoveCityConfig[] = structuredClone(DEFAULT_MOVE_CITIES);
 
   /** The wallet lives in the MemoryStore so /v1/wallet shows booking-amount debits and refunds. */
   constructor(private readonly store: MemoryStore) {}
@@ -200,8 +205,13 @@ export class MemoryMoveRepo implements MoveRepo {
     return structuredClone(m);
   }
 
-  async getPricing() {
-    return { ...this.pricing };
+  async listCities() {
+    return [...this.cities].sort((a, b) => a.sort_order - b.sort_order).map((c) => ({ ...c }));
+  }
+
+  async getCity(id: string) {
+    const c = this.cities.find((x) => x.id === id);
+    return c ? { ...c } : null;
   }
 
   async create(move: NewMove, actor: MoveActor) {
@@ -287,7 +297,8 @@ export class MemoryMoveRepo implements MoveRepo {
     const m = this.moves.get(moveId);
     if (!m || m.customer_id !== customerId) return { result: 'not_found' };
     if (m.status !== 'quoted') return { result: 'wrong_status', status: m.status };
-    const amount = m.booking_amount_paise ?? 0;
+    // Cash moves never take a wallet booking amount (mirrors move_accept_quote).
+    const amount = m.payment_method === 'cash' ? 0 : m.booking_amount_paise ?? 0;
     if (amount > 0) {
       const balance = this.store.getWalletEntries(customerId).reduce((s, e) => s + e.amount_paise, 0);
       if (balance < amount) return { result: 'insufficient_funds', balance_paise: balance, required_paise: amount };
@@ -299,7 +310,12 @@ export class MemoryMoveRepo implements MoveRepo {
       confirmed_at: new Date().toISOString(),
       status_actor_id: customerId,
       status_actor_role: 'customer' as MoveActorRole,
-      status_note: amount > 0 ? 'Booking amount paid from wallet' : 'Quote accepted',
+      status_note:
+        amount > 0
+          ? 'Booking amount paid from wallet'
+          : m.payment_method === 'cash'
+          ? 'Quote accepted, paying in cash after the move'
+          : 'Quote accepted',
       updated_at: new Date().toISOString(),
     });
     this.log(m, 'quoted');
@@ -341,11 +357,16 @@ const ADMIN_SELECT = '*, customer:profiles!move_requests_customer_id_fkey(full_n
 export class SupabaseMoveRepo implements MoveRepo {
   constructor(private readonly db: SupabaseClient) {}
 
-  async getPricing() {
-    const { data, error } = await this.db.from('move_pricing').select('*').eq('id', 1).maybeSingle();
+  async listCities() {
+    const { data, error } = await this.db.from('move_cities').select('*').order('sort_order', { ascending: true });
     if (error) throw error;
-    if (!data) throw new Error('move_pricing row is missing');
-    return data as MovePricing;
+    return (data ?? []) as MoveCityConfig[];
+  }
+
+  async getCity(id: string) {
+    const { data, error } = await this.db.from('move_cities').select('*').eq('id', id).maybeSingle();
+    if (error) throw error;
+    return (data as MoveCityConfig | null) ?? null;
   }
 
   async create(move: NewMove, actor: MoveActor) {

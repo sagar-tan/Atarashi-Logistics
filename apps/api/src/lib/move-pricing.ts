@@ -34,18 +34,27 @@ export interface MovePricing {
   min_lead_hours: number;
 }
 
-/** Mirrors the seed row in 20261202120000_packers_movers.sql. Used only without Supabase (tests, local). */
-export const DEFAULT_MOVE_PRICING: MovePricing = {
-  base_today_paise: 299900,
-  base_tomorrow_paise: 269900,
-  base_weekend_paise: 279900,
-  base_weekday_paise: 239900,
+/** A served city: identity, switches and its own pricing (one row of move_cities). */
+export interface MoveCityConfig extends MovePricing {
+  id: string;
+  name: string;
+  state: string;
+  active: boolean;
+  sort_order: number;
+  cash_on_delivery_enabled: boolean;
+}
+
+const LAUNCH_PRICING: MovePricing = {
+  base_today_paise: 249900,
+  base_tomorrow_paise: 219900,
+  base_weekend_paise: 229900,
+  base_weekday_paise: 199900,
   included_items: 5,
-  extra_item_paise: 8000,
-  stair_per_floor_paise: 15000,
-  packing_superior_paise: 49900,
-  unpacking_paise: 19900,
-  carpentry_paise: 29900,
+  extra_item_paise: 12000,
+  stair_per_floor_paise: 10000,
+  packing_superior_paise: 39900,
+  unpacking_paise: 14900,
+  carpentry_paise: 24900,
   booking_amount_bps: 1000,
   booking_amount_min_paise: 49900,
   booking_amount_max_paise: 200000,
@@ -53,6 +62,16 @@ export const DEFAULT_MOVE_PRICING: MovePricing = {
   max_advance_days: 30,
   min_lead_hours: 3,
 };
+
+/** Mirrors the move_cities seed in 20261202120000_packers_movers.sql. Used only without Supabase (tests, local). */
+export const DEFAULT_MOVE_CITIES: MoveCityConfig[] = [
+  { id: 'greater_noida', name: 'Greater Noida', state: 'Uttar Pradesh', active: true, sort_order: 1, cash_on_delivery_enabled: true, ...LAUNCH_PRICING },
+  { id: 'bhiwadi', name: 'Bhiwadi', state: 'Rajasthan', active: true, sort_order: 2, cash_on_delivery_enabled: true, ...LAUNCH_PRICING },
+];
+
+export function publicCity(c: MoveCityConfig) {
+  return { id: c.id, name: c.name, state: c.state, cash_on_delivery_enabled: c.cash_on_delivery_enabled };
+}
 
 const IST_OFFSET_MS = 330 * 60 * 1000;
 const HOUR_MS = 3600 * 1000;
@@ -179,6 +198,7 @@ export function estimateMove(input: MoveEstimateInput, p: MovePricing, nowMs: nu
   return {
     ok: true,
     estimate: {
+      city_id: input.city_id,
       move_date: input.move_date,
       item_count: itemCount,
       total_weight_kg: weight,
@@ -189,7 +209,24 @@ export function estimateMove(input: MoveEstimateInput, p: MovePricing, nowMs: nu
   };
 }
 
-export function moveOptions(p: MovePricing, nowMs: number): MoveOptions {
+/** Booking options for one city (or the list of cities alone when none is open). */
+export function moveOptions(cities: MoveCityConfig[], p: MoveCityConfig | null, nowMs: number): MoveOptions {
+  const list = cities.map(publicCity);
+  if (!p) {
+    return {
+      cities: list,
+      city: null,
+      dates: [],
+      addons: { packing_superior_paise: 0, unpacking_paise: 0, carpentry_paise: 0 },
+      included_items: 0,
+      extra_item_paise: 0,
+      stair_per_floor_paise: 0,
+      booking_amount_bps: 0,
+      booking_amount_min_paise: 0,
+      booking_amount_max_paise: 0,
+      free_cancel_hours: 0,
+    };
+  }
   const today = istToday(nowMs);
   const dates: MoveDateOption[] = [];
   // Look a little further than the window so a fully booked "today" still yields enough dates.
@@ -200,6 +237,8 @@ export function moveOptions(p: MovePricing, nowMs: number): MoveOptions {
     dates.push({ date, base_fare_paise: baseFareFor(date, today, p), slot_start_hours: slots });
   }
   return {
+    cities: list,
+    city: publicCity(p),
     dates,
     addons: {
       packing_superior_paise: p.packing_superior_paise,

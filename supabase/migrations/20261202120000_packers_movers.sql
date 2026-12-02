@@ -1,4 +1,4 @@
--- Packers & Movers (house shifting) requests, their status history and the pricing rules.
+-- Packers & Movers (house shifting): served cities with their pricing, move requests and status history.
 -- NOT YET APPLIED to any remote project: review, then apply with `supabase db push` or the dashboard.
 -- Depends on 20261202000000_driver_verification.sql (app_private.has_role) and the wallet_ledger table.
 --
@@ -6,14 +6,22 @@
 -- Writes happen only in apps/api with the service key. Customers can read their own moves and history,
 -- admins can read everything. The two money operations (accept quote + pay booking amount from the wallet,
 -- cancel + refund) are single-transaction functions callable by service_role only.
+-- No invoices yet: Atarashi's GSTIN is pending, so nothing here produces tax documents.
 
 create type public.move_status as enum (
   'requested', 'quoted', 'confirmed', 'crew_assigned', 'in_progress', 'completed', 'cancelled'
 );
 
--- 1. Pricing rules. One row (id = 1). Change prices here, not in the apps. All money in paise.
-create table public.move_pricing (
-  id smallint primary key default 1 check (id = 1),
+-- 1. Served cities. Each row is a city ops can switch on or off, with its own prices and payment options.
+--    Add a city by inserting a row; change prices by updating it. All money in paise.
+create table public.move_cities (
+  id text primary key check (id ~ '^[a-z0-9_]{2,40}$'),
+  name text not null,
+  state text not null,
+  active boolean not null default true,
+  sort_order integer not null default 0,
+  -- Customers may choose to pay the whole bill in cash after the move (no wallet booking amount).
+  cash_on_delivery_enabled boolean not null default true,
   base_today_paise integer not null check (base_today_paise >= 0),
   base_tomorrow_paise integer not null check (base_tomorrow_paise >= 0),
   base_weekend_paise integer not null check (base_weekend_paise >= 0),
@@ -25,7 +33,7 @@ create table public.move_pricing (
   packing_superior_paise integer not null check (packing_superior_paise >= 0),
   unpacking_paise integer not null check (unpacking_paise >= 0),
   carpentry_paise integer not null check (carpentry_paise >= 0),
-  -- Booking amount = quote * bps / 10000, clamped to [min, max] and never above the quote.
+  -- Booking amount (wallet moves) = quote * bps / 10000, clamped to [min, max] and never above the quote.
   booking_amount_bps integer not null check (booking_amount_bps between 0 and 10000),
   booking_amount_min_paise integer not null check (booking_amount_min_paise >= 0),
   booking_amount_max_paise integer not null check (booking_amount_max_paise >= booking_amount_min_paise),
@@ -37,30 +45,44 @@ create table public.move_pricing (
   updated_at timestamptz not null default now()
 );
 
-insert into public.move_pricing (
+-- Launch cities (tier-2). Starting prices sit just under published local rates for the Greater Noida area
+-- (a typical 1 BHK comes to about Rs 2,700 and a 2 BHK about Rs 3,700). Ops should review them before launch.
+insert into public.move_cities (
+  id, name, state, sort_order, cash_on_delivery_enabled,
   base_today_paise, base_tomorrow_paise, base_weekend_paise, base_weekday_paise,
   included_items, extra_item_paise, stair_per_floor_paise,
   packing_superior_paise, unpacking_paise, carpentry_paise,
   booking_amount_bps, booking_amount_min_paise, booking_amount_max_paise,
   free_cancel_hours, max_advance_days, min_lead_hours
-) values (
-  299900, 269900, 279900, 239900,
-  5, 8000, 15000,
-  49900, 19900, 29900,
-  1000, 49900, 200000,
-  24, 30, 3
-);
+) values
+  ('greater_noida', 'Greater Noida', 'Uttar Pradesh', 1, true,
+   249900, 219900, 229900, 199900,
+   5, 12000, 10000,
+   39900, 14900, 24900,
+   1000, 49900, 200000,
+   24, 30, 3),
+  ('bhiwadi', 'Bhiwadi', 'Rajasthan', 2, true,
+   249900, 219900, 229900, 199900,
+   5, 12000, 10000,
+   39900, 14900, 24900,
+   1000, 49900, 200000,
+   24, 30, 3);
 
-alter table public.move_pricing enable row level security;
-create policy "move_pricing_select_authenticated" on public.move_pricing
-  for select to authenticated using (true);
-grant select on public.move_pricing to authenticated;
+alter table public.move_cities enable row level security;
+create policy "move_cities_select_active_or_admin" on public.move_cities
+  for select to authenticated
+  using (active or (select app_private.has_role('admin')));
+grant select on public.move_cities to authenticated;
 
 -- 2. Move requests.
 create table public.move_requests (
   id uuid primary key default extensions.gen_random_uuid(),
   customer_id uuid not null references public.profiles(id) on delete restrict,
   status public.move_status not null default 'requested',
+  city_id text not null references public.move_cities(id),
+  -- 'wallet': booking amount from the wallet on accepting the quote, rest after the move.
+  -- 'cash': no booking amount; the whole bill is paid in cash after the move.
+  payment_method text not null check (payment_method in ('wallet', 'cash')),
 
   pickup_address text not null check (char_length(pickup_address) between 10 and 300),
   pickup_floor smallint not null check (pickup_floor between 0 and 5),
@@ -127,8 +149,9 @@ create table public.move_requests (
 );
 
 create index move_requests_customer_created_idx on public.move_requests (customer_id, created_at desc);
--- Ops queue: by status, soonest move first.
+-- Ops queue: by status, soonest move first, optionally per city.
 create index move_requests_status_slot_idx on public.move_requests (status, slot_start_at);
+create index move_requests_city_status_slot_idx on public.move_requests (city_id, status, slot_start_at);
 
 -- 3. Status history. Written only by the trigger below, so no status change can skip it.
 create table public.move_request_events (
@@ -219,7 +242,8 @@ begin
     return jsonb_build_object('result', 'wrong_status', 'status', m.status);
   end if;
 
-  amount := coalesce(m.booking_amount_paise, 0);
+  -- Cash moves never take a wallet booking amount.
+  amount := case when m.payment_method = 'cash' then 0 else coalesce(m.booking_amount_paise, 0) end;
   if amount > 0 then
     select coalesce(sum(amount_paise), 0) into bal from public.wallet_ledger where user_id = p_customer_id;
     if bal < amount then
@@ -235,7 +259,11 @@ begin
     confirmed_at = now(),
     status_actor_id = p_customer_id,
     status_actor_role = 'customer',
-    status_note = case when amount > 0 then 'Booking amount paid from wallet' else 'Quote accepted' end,
+    status_note = case
+      when amount > 0 then 'Booking amount paid from wallet'
+      when m.payment_method = 'cash' then 'Quote accepted, paying in cash after the move'
+      else 'Quote accepted'
+    end,
     updated_at = now()
   where id = m.id;
 

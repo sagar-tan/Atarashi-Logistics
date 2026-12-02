@@ -31,6 +31,8 @@ function common(m: MoveRecord, p: MovePricing, nowMs: number) {
   return {
     id: m.id,
     status: m.status,
+    city_id: m.city_id,
+    payment_method: m.payment_method,
     pickup: { address: m.pickup_address, floor: m.pickup_floor, access: m.pickup_access },
     drop: { address: m.drop_address, floor: m.drop_floor, access: m.drop_access },
     items: m.items,

@@ -152,6 +152,13 @@ export declare const moveAccessSchema: z.ZodType<MoveAccess>;
 export type MovePacking = 'superior' | 'none';
 export declare const movePackingSchema: z.ZodType<MovePacking>;
 
+/** 'wallet': booking amount from the wallet when accepting the quote. 'cash': whole bill in cash after the move. */
+export type MovePaymentMethod = 'wallet' | 'cash';
+export declare const movePaymentMethodSchema: z.ZodType<MovePaymentMethod>;
+
+/** Served city id (a row in move_cities), e.g. 'greater_noida'. */
+export declare const moveCityIdSchema: z.ZodType<string>;
+
 export type MoveItemCategory = 'hall' | 'bedroom' | 'kitchen' | 'others';
 export declare const moveItemCategorySchema: z.ZodType<MoveItemCategory>;
 
@@ -187,6 +194,7 @@ export interface MoveItemInput {
 export declare const moveItemSchema: z.ZodType<MoveItemInput>;
 
 export interface MoveEstimateInput {
+  city_id: string;
   pickup: MoveLocationInput;
   drop: MoveLocationInput;
   items: MoveItemInput[];
@@ -200,6 +208,7 @@ export declare const moveEstimateRequestSchema: z.ZodType<MoveEstimateInput>;
 
 export interface CreateMoveInput extends MoveEstimateInput {
   slot_start_hour: number;
+  payment_method: MovePaymentMethod;
   notes?: string;
   client_request_id?: string;
 }
@@ -245,6 +254,7 @@ export interface MoveEstimateLine {
 }
 
 export interface MoveEstimate {
+  city_id: string;
   move_date: string;
   item_count: number;
   total_weight_kg: number;
@@ -261,7 +271,18 @@ export interface MoveDateOption {
   slot_start_hours: number[];
 }
 
+/** A city Packers & Movers serves, as listed to customers. */
+export interface MoveCity {
+  id: string;
+  name: string;
+  state: string;
+  cash_on_delivery_enabled: boolean;
+}
+
+/** Booking options for one city. `city` is null (and `dates` empty) when no city is open. */
 export interface MoveOptions {
+  cities: MoveCity[];
+  city: MoveCity | null;
   dates: MoveDateOption[];
   addons: { packing_superior_paise: number; unpacking_paise: number; carpentry_paise: number };
   included_items: number;

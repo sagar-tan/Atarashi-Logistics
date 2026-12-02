@@ -13,6 +13,7 @@ import {
 const location = (overrides = {}) => ({ address: '14th Main, 4th Cross, Indiranagar', floor: 2, access: 'lift', ...overrides });
 
 const estimate = (overrides = {}) => ({
+  city_id: 'greater_noida',
   pickup: location(),
   drop: location({ address: 'Flat 402, Lakeside, Bellandur' }),
   items: [{ item_id: 'h_sofa_2', quantity: 1 }],
@@ -54,9 +55,14 @@ test('move estimate rejects unknown items, duplicates, zero quantity and bad flo
 });
 
 test('create move needs a listed slot and has no fare field', () => {
-  assert.equal(createMoveSchema.safeParse({ ...estimate(), slot_start_hour: 9 }).success, true);
-  assert.equal(createMoveSchema.safeParse({ ...estimate(), slot_start_hour: 22 }).success, false);
-  const parsed = createMoveSchema.parse({ ...estimate(), slot_start_hour: 9, total_paise: 1 });
+  const ok = { ...estimate(), slot_start_hour: 9, payment_method: 'cash' };
+  assert.equal(createMoveSchema.safeParse(ok).success, true);
+  assert.equal(createMoveSchema.safeParse({ ...ok, slot_start_hour: 22 }).success, false);
+  assert.equal(createMoveSchema.safeParse({ ...ok, payment_method: 'card' }).success, false);
+  assert.equal(createMoveSchema.safeParse({ ...ok, city_id: 'Greater Noida' }).success, false);
+  const { payment_method: _omit, ...noMethod } = ok;
+  assert.equal(createMoveSchema.safeParse(noMethod).success, false);
+  const parsed = createMoveSchema.parse({ ...ok, total_paise: 1 });
   assert.equal('total_paise' in parsed, false);
 });
 

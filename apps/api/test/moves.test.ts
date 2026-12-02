@@ -23,6 +23,7 @@ const CUST_B = 'test-jwt-cust-b';
 const ADMIN = 'test-admin-ops-1';
 
 const moveInput = (overrides: Record<string, unknown> = {}) => ({
+  city_id: 'greater_noida',
   pickup: { address: '14th Main, 4th Cross, Indiranagar', floor: 3, access: 'no_lift' },
   drop: { address: 'Flat 402, Prestige Lakeside, Bellandur', floor: 2, access: 'no_lift' },
   items: [
@@ -42,7 +43,7 @@ async function createMove(app: App, token = CUST_A, overrides: Record<string, un
     method: 'POST',
     url: '/v1/moves',
     headers: auth(token),
-    payload: { ...moveInput(), slot_start_hour: 9, ...overrides },
+    payload: { ...moveInput(), slot_start_hour: 9, payment_method: 'wallet', ...overrides },
   });
   assert.equal(res.statusCode, 201, res.body);
   return res.json();
@@ -62,16 +63,17 @@ test('estimate: base by date, extra items, stairs per floor without lift, add-on
   const est = res.json();
   const byCode = Object.fromEntries(est.lines.map((l: { code: string; amount_paise: number }) => [l.code, l.amount_paise]));
   assert.deepEqual(byCode, {
-    base: 239900, // weekday
-    extra_items: 2 * 8000, // 7 items, 5 included
-    stairs: 5 * 15000, // 3 floors + 2 floors by stairs
-    packing: 49900,
-    unpacking: 19900,
+    base: 199900, // weekday
+    extra_items: 2 * 12000, // 7 items, 5 included
+    stairs: 5 * 10000, // 3 floors + 2 floors by stairs
+    packing: 39900,
+    unpacking: 14900,
   });
-  assert.equal(est.total_paise, 239900 + 16000 + 75000 + 49900 + 19900);
+  assert.equal(est.total_paise, 199900 + 24000 + 50000 + 39900 + 14900);
+  assert.equal(est.city_id, 'greater_noida');
   assert.equal(est.item_count, 7);
   assert.equal(est.total_weight_kg, 2 * 40 + 3 * 25 + 2 * 16);
-  // 10% of 4,00,700 paise is below the ₹499 minimum.
+  // 10% of 3,28,700 paise is below the ₹499 minimum.
   assert.equal(est.booking_amount_paise, 49900);
 });
 
@@ -85,10 +87,10 @@ test('estimate: lifts mean no stair charge; today, tomorrow and weekend base far
     assert.equal(est.lines.length, 1, 'only the base line');
     return est.total_paise;
   };
-  assert.equal(await base('2026-12-07'), 299900); // today
-  assert.equal(await base('2026-12-08'), 269900); // tomorrow
-  assert.equal(await base('2026-12-12'), 279900); // Saturday
-  assert.equal(await base('2026-12-09'), 239900); // Wednesday
+  assert.equal(await base('2026-12-07'), 249900); // today
+  assert.equal(await base('2026-12-08'), 219900); // tomorrow
+  assert.equal(await base('2026-12-12'), 229900); // Saturday
+  assert.equal(await base('2026-12-09'), 199900); // Wednesday
 });
 
 test('estimate: dates are IST calendar dates, so 00:30 IST is already the new day', async () => {
@@ -100,7 +102,7 @@ test('estimate: dates are IST calendar dates, so 00:30 IST is already the new da
   assert.match(past.json().error, /past/);
   const today = await post(app, '/v1/moves/estimate', CUST_A, moveInput({ move_date: '2026-12-08' }));
   assert.equal(today.statusCode, 200);
-  assert.equal(today.json().lines[0].amount_paise, 299900);
+  assert.equal(today.json().lines[0].amount_paise, 249900);
 });
 
 test('estimate: rejects bad input, dates too far ahead and signed-out callers', async () => {
@@ -118,7 +120,12 @@ test('options: dates carry server base fares and only bookable slots', async () 
   assert.equal(res.statusCode, 200);
   const opts = res.json();
   assert.equal(opts.dates.length, 7);
-  assert.deepEqual(opts.dates[0], { date: '2026-12-07', base_fare_paise: 299900, slot_start_hours: [13, 14, 15, 16, 17, 18] });
+  assert.deepEqual(opts.dates[0], { date: '2026-12-07', base_fare_paise: 249900, slot_start_hours: [13, 14, 15, 16, 17, 18] });
+  assert.deepEqual(
+    opts.cities.map((c: { id: string }) => c.id),
+    ['greater_noida', 'bhiwadi']
+  );
+  assert.equal(opts.city.id, 'greater_noida', 'first open city by default');
   assert.equal(opts.dates[1].slot_start_hours.length, 11);
   assert.equal(opts.free_cancel_hours, 24);
 });
@@ -131,7 +138,9 @@ test('create: server computes the estimate and ignores any fare the client sends
   const { app } = setup();
   const move = await createMove(app, CUST_A, { total_paise: 100, estimate_paise: 100, fare_paise: 100 });
   assert.equal(move.status, 'requested');
-  assert.equal(move.estimate_paise, 400700);
+  assert.equal(move.estimate_paise, 328700);
+  assert.equal(move.city_id, 'greater_noida');
+  assert.equal(move.payment_method, 'wallet');
   assert.equal(move.quote_paise, null);
   assert.equal(move.slot_start_at, new Date(Date.parse('2026-12-09T09:00:00+05:30')).toISOString());
   assert.deepEqual(move.items[0], { item_id: 'h_sofa_2', name: '2 seater sofa', quantity: 2, weight_kg: 40 });
@@ -141,12 +150,12 @@ test('create: server computes the estimate and ignores any fare the client sends
 
 test('create: rejects slots inside the lead time and is idempotent on client_request_id', async () => {
   const { app, moves } = setup();
-  const tooSoon = await post(app, '/v1/moves', CUST_A, { ...moveInput({ move_date: '2026-12-07' }), slot_start_hour: 10 });
+  const tooSoon = await post(app, '/v1/moves', CUST_A, { ...moveInput({ move_date: '2026-12-07' }), slot_start_hour: 10, payment_method: 'wallet' });
   assert.equal(tooSoon.statusCode, 400);
   assert.match(tooSoon.json().error, /slot/);
 
   const first = await createMove(app, CUST_A, { client_request_id: 'req-12345678' });
-  const retry = await post(app, '/v1/moves', CUST_A, { ...moveInput(), slot_start_hour: 9, client_request_id: 'req-12345678' });
+  const retry = await post(app, '/v1/moves', CUST_A, { ...moveInput(), slot_start_hour: 9, payment_method: 'wallet', client_request_id: 'req-12345678' });
   assert.equal(retry.statusCode, 200);
   assert.equal(retry.json().id, first.id);
   assert.equal((await moves.listForCustomer('cust-a')).length, 1);
@@ -322,4 +331,77 @@ test('cancel: an unpaid request can be cancelled with nothing to refund', async 
   assert.equal(res.statusCode, 200);
   assert.equal(res.json().refunded_paise, 0);
   assert.equal(res.json().can_cancel, false);
+});
+
+// ---------------------------------------------------------------------------
+// Cities and cash on delivery
+// ---------------------------------------------------------------------------
+
+test('cities: options per city, unknown or switched-off cities are refused', async () => {
+  const { app, moves } = setup();
+  const bhiwadi = await app.inject({ method: 'GET', url: '/v1/moves/options?city=bhiwadi' });
+  assert.equal(bhiwadi.statusCode, 200);
+  assert.equal(bhiwadi.json().city.name, 'Bhiwadi');
+
+  assert.equal((await app.inject({ method: 'GET', url: '/v1/moves/options?city=mumbai' })).statusCode, 400);
+  assert.equal((await post(app, '/v1/moves/estimate', CUST_A, moveInput({ city_id: 'mumbai' }))).statusCode, 400);
+
+  // Ops switch Bhiwadi off: it disappears from options and cannot be booked, but old moves stay readable.
+  const before = await createMove(app, CUST_A, { city_id: 'bhiwadi' });
+  moves.cities.find((c) => c.id === 'bhiwadi')!.active = false;
+  const opts = (await app.inject({ method: 'GET', url: '/v1/moves/options' })).json();
+  assert.deepEqual(opts.cities.map((c: { id: string }) => c.id), ['greater_noida']);
+  const refused = await post(app, '/v1/moves', CUST_A, {
+    ...moveInput({ city_id: 'bhiwadi' }),
+    slot_start_hour: 9,
+    payment_method: 'wallet',
+  });
+  assert.equal(refused.statusCode, 400);
+  const old = await app.inject({ method: 'GET', url: `/v1/moves/${before.id}`, headers: auth(CUST_A) });
+  assert.equal(old.statusCode, 200);
+  assert.equal(old.json().city_id, 'bhiwadi');
+
+  // Each city uses its own prices.
+  moves.cities.find((c) => c.id === 'greater_noida')!.base_weekday_paise = 150000;
+  const est = (await post(app, '/v1/moves/estimate', CUST_A, moveInput())).json();
+  assert.equal(est.lines[0].amount_paise, 150000);
+});
+
+test('admin: city list and city filter on the queue', async () => {
+  const { app } = setup();
+  await createMove(app, CUST_A, { city_id: 'bhiwadi' });
+  await createMove(app, CUST_B);
+  const cities = await app.inject({ method: 'GET', url: '/v1/admin/move-cities', headers: auth(ADMIN) });
+  assert.equal(cities.json().items.length, 2);
+  const onlyBhiwadi = await app.inject({ method: 'GET', url: '/v1/admin/moves?city=bhiwadi', headers: auth(ADMIN) });
+  assert.equal(onlyBhiwadi.json().items.length, 1);
+  assert.equal(onlyBhiwadi.json().items[0].city_id, 'bhiwadi');
+  assert.equal((await app.inject({ method: 'GET', url: '/v1/admin/move-cities', headers: auth(CUST_A) })).statusCode, 403);
+});
+
+test('cash on delivery: no booking amount, accept confirms without touching the wallet, and it can be switched off', async () => {
+  const { app, moves } = setup();
+  const move = await createMove(app, CUST_A, { payment_method: 'cash' });
+  assert.equal(move.payment_method, 'cash');
+  const url = `/v1/admin/moves/${move.id}`;
+
+  assert.equal((await post(app, `${url}/quote`, ADMIN, { quote_paise: 350000, booking_amount_paise: 30000 })).statusCode, 400);
+  const quoted = await post(app, `${url}/quote`, ADMIN, { quote_paise: 350000 });
+  assert.equal(quoted.json().booking_amount_paise, 0);
+
+  const accepted = await post(app, `/v1/moves/${move.id}/accept`, CUST_A);
+  assert.equal(accepted.statusCode, 200, accepted.body);
+  assert.equal(accepted.json().status, 'confirmed');
+  assert.equal(accepted.json().booking_amount_paid_paise, 0);
+  assert.equal(accepted.json().balance_due_paise, 350000);
+  assert.equal(await balance(app), 0, 'wallet untouched');
+
+  moves.cities.find((c) => c.id === 'greater_noida')!.cash_on_delivery_enabled = false;
+  const opts = (await app.inject({ method: 'GET', url: '/v1/moves/options' })).json();
+  assert.equal(opts.city.cash_on_delivery_enabled, false);
+  const refused = await post(app, '/v1/moves', CUST_A, { ...moveInput(), slot_start_hour: 9, payment_method: 'cash' });
+  assert.equal(refused.statusCode, 400);
+  assert.match(refused.json().error, /Cash payment is not available/);
+  // Wallet still works in that city.
+  await createMove(app, CUST_A, { payment_method: 'wallet' });
 });

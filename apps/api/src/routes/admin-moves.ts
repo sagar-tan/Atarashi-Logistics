@@ -48,9 +48,15 @@ export async function adminMoveRoutes(app: FastifyInstance) {
     return UUID.test(id) ? app.moves.get(id) : null;
   }
 
+  async function cityOf(m: MoveRecord) {
+    const city = await app.moves.getCity(m.city_id);
+    if (!city) throw new Error(`move ${m.id} references missing city ${m.city_id}`);
+    return city;
+  }
+
   async function respond(id: string) {
-    const [move, events, pricing] = await Promise.all([app.moves.get(id), app.moves.events(id), app.moves.getPricing()]);
-    return adminMoveView(move!, pricing, app.now(), events);
+    const [move, events] = await Promise.all([app.moves.get(id), app.moves.events(id)]);
+    return adminMoveView(move!, await cityOf(move!), app.now(), events);
   }
 
   const wrongStatus = (status: MoveStatus, action: string) => ({
@@ -59,8 +65,22 @@ export async function adminMoveRoutes(app: FastifyInstance) {
   });
   const changedMeanwhile = { error: 'This move was changed by someone else. Reload and try again.' };
 
-  // ?status=open (default) | all | one of the move statuses
-  app.get<{ Querystring: { status?: string } }>('/v1/admin/moves', adminOnly, async (request, reply) => {
+  // All cities (including switched-off ones) with their switches, for the queue's city filter.
+  app.get('/v1/admin/move-cities', adminOnly, async (_request, reply) => {
+    const cities = await app.moves.listCities();
+    return reply.send({
+      items: cities.map((c) => ({
+        id: c.id,
+        name: c.name,
+        state: c.state,
+        active: c.active,
+        cash_on_delivery_enabled: c.cash_on_delivery_enabled,
+      })),
+    });
+  });
+
+  // ?status=open (default) | all | one of the move statuses; &city=<id> to narrow to one city
+  app.get<{ Querystring: { status?: string; city?: string } }>('/v1/admin/moves', adminOnly, async (request, reply) => {
     const filter = request.query.status ?? 'open';
     let statuses: MoveStatus[];
     if (filter === 'open') statuses = OPEN_STATUSES;
@@ -70,9 +90,18 @@ export async function adminMoveRoutes(app: FastifyInstance) {
       if (!parsed.success) return reply.status(400).send({ error: 'Unknown status filter' });
       statuses = [parsed.data];
     }
-    const [moves, pricing] = await Promise.all([app.moves.listByStatus(statuses), app.moves.getPricing()]);
+    const [moves, cities] = await Promise.all([app.moves.listByStatus(statuses), app.moves.listCities()]);
+    const byId = new Map(cities.map((c) => [c.id, c]));
+    const city = request.query.city;
     const now = app.now();
-    return reply.send({ items: moves.map((m) => adminMoveView(m, pricing, now)) });
+    return reply.send({
+      items: moves
+        .filter((m) => !city || m.city_id === city)
+        .flatMap((m) => {
+          const c = byId.get(m.city_id);
+          return c ? [adminMoveView(m, c, now)] : [];
+        }),
+    });
   });
 
   app.get<{ Params: MoveParams }>('/v1/admin/moves/:id', adminOnly, async (request, reply) => {
@@ -89,8 +118,13 @@ export async function adminMoveRoutes(app: FastifyInstance) {
     if (!QUOTABLE.includes(move.status)) return reply.status(409).send(wrongStatus(move.status, 'quote'));
 
     const { quote_paise, note } = parsed.data;
-    const pricing = await app.moves.getPricing();
-    const bookingAmount = parsed.data.booking_amount_paise ?? bookingAmountFor(quote_paise, pricing);
+    const city = await cityOf(move);
+    // Cash moves are paid in full after the move, so they never carry a booking amount.
+    if (move.payment_method === 'cash' && (parsed.data.booking_amount_paise ?? 0) > 0) {
+      return reply.status(400).send({ error: 'This customer pays in cash after the move, so there is no booking amount.' });
+    }
+    const bookingAmount =
+      move.payment_method === 'cash' ? 0 : parsed.data.booking_amount_paise ?? bookingAmountFor(quote_paise, city);
     if (bookingAmount > quote_paise) {
       return reply.status(400).send({ error: 'Booking amount cannot be more than the quote' });
     }
