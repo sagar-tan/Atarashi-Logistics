@@ -134,3 +134,142 @@ export interface DriverVerificationRejectInput {
 }
 export declare const driverVerificationRejectSchema: z.ZodType<DriverVerificationRejectInput>;
 
+// ---------- Packers & Movers (house shifting) ----------
+
+export type MoveStatus =
+  | 'requested'
+  | 'quoted'
+  | 'confirmed'
+  | 'crew_assigned'
+  | 'in_progress'
+  | 'completed'
+  | 'cancelled';
+export declare const moveStatusSchema: z.ZodType<MoveStatus>;
+
+export type MoveAccess = 'lift' | 'no_lift' | 'ground_floor';
+export declare const moveAccessSchema: z.ZodType<MoveAccess>;
+
+export type MovePacking = 'superior' | 'none';
+export declare const movePackingSchema: z.ZodType<MovePacking>;
+
+export type MoveItemCategory = 'hall' | 'bedroom' | 'kitchen' | 'others';
+export declare const moveItemCategorySchema: z.ZodType<MoveItemCategory>;
+
+/** 5 means "5th floor or above". */
+export declare const MOVE_MAX_FLOOR: 5;
+/** One-hour pickup slots by start hour in IST. */
+export declare const MOVE_SLOT_START_HOURS: readonly number[];
+
+export interface MoveCatalogItem {
+  id: string;
+  name: string;
+  category: MoveItemCategory;
+  subtitle: string;
+  weight_kg: number;
+  tag?: string;
+  fragile?: boolean;
+  needs_dismantling?: boolean;
+}
+export declare const moveItemCatalog: readonly MoveCatalogItem[];
+
+export interface MoveLocationInput {
+  address: string;
+  /** 0 = ground floor, 5 = 5th floor or above. */
+  floor: number;
+  access: MoveAccess;
+}
+export declare const moveLocationSchema: z.ZodType<MoveLocationInput>;
+
+export interface MoveItemInput {
+  item_id: string;
+  quantity: number;
+}
+export declare const moveItemSchema: z.ZodType<MoveItemInput>;
+
+export interface MoveEstimateInput {
+  pickup: MoveLocationInput;
+  drop: MoveLocationInput;
+  items: MoveItemInput[];
+  /** YYYY-MM-DD, interpreted in IST. */
+  move_date: string;
+  packing: MovePacking;
+  unpacking: boolean;
+  carpentry: boolean;
+}
+export declare const moveEstimateRequestSchema: z.ZodType<MoveEstimateInput>;
+
+export interface CreateMoveInput extends MoveEstimateInput {
+  slot_start_hour: number;
+  notes?: string;
+  client_request_id?: string;
+}
+export declare const createMoveSchema: z.ZodType<CreateMoveInput>;
+
+export interface MoveCustomerCancelInput {
+  reason?: string;
+}
+export declare const moveCustomerCancelSchema: z.ZodType<MoveCustomerCancelInput>;
+
+export interface MoveQuoteInput {
+  quote_paise: number;
+  /** Omit for the standard rule; 0 waives the booking amount. */
+  booking_amount_paise?: number;
+  note?: string;
+}
+export declare const moveQuoteSchema: z.ZodType<MoveQuoteInput>;
+
+export interface MoveCrewInput {
+  crew_name: string;
+  crew_phone?: string;
+  crew_size?: number;
+  vehicle_number?: string;
+}
+export declare const moveCrewSchema: z.ZodType<MoveCrewInput, MoveCrewInput>;
+
+export interface MoveAdminStatusInput {
+  status: 'confirmed' | 'in_progress' | 'completed';
+  note?: string;
+}
+export declare const moveAdminStatusSchema: z.ZodType<MoveAdminStatusInput>;
+
+export interface MoveAdminCancelInput {
+  reason: string;
+}
+export declare const moveAdminCancelSchema: z.ZodType<MoveAdminCancelInput>;
+
+/** One priced line of a move estimate. */
+export interface MoveEstimateLine {
+  code: 'base' | 'extra_items' | 'stairs' | 'packing' | 'unpacking' | 'carpentry';
+  label: string;
+  amount_paise: number;
+}
+
+export interface MoveEstimate {
+  move_date: string;
+  item_count: number;
+  total_weight_kg: number;
+  lines: MoveEstimateLine[];
+  total_paise: number;
+  /** Booking amount the customer would pay on accepting a quote of this size. */
+  booking_amount_paise: number;
+}
+
+export interface MoveDateOption {
+  date: string;
+  base_fare_paise: number;
+  /** Slot start hours (IST) still bookable on this date. */
+  slot_start_hours: number[];
+}
+
+export interface MoveOptions {
+  dates: MoveDateOption[];
+  addons: { packing_superior_paise: number; unpacking_paise: number; carpentry_paise: number };
+  included_items: number;
+  extra_item_paise: number;
+  stair_per_floor_paise: number;
+  booking_amount_bps: number;
+  booking_amount_min_paise: number;
+  booking_amount_max_paise: number;
+  free_cancel_hours: number;
+}
+
