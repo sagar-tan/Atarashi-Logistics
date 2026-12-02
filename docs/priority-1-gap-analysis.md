@@ -32,8 +32,25 @@ Cross-cutting facts that affect every item:
 1. **Persistence foundation**: move bookings and driver status out of `MemoryStore` into Supabase via the API (service key), behind a store interface so tests keep using memory.
 2. **Item 1 – verification**: `driver_documents` table + private storage bucket, driver sign-in (MSG91 flow already exists) and document upload, `GET /v1/driver/verification`, admin endpoints `GET /v1/admin/drivers?status=pending`, `POST /v1/admin/drivers/:id/approve|reject`, admin review screen, server gate on job list/accept/online, decision notification.
 3. **Item 2 – radius**: `GET /v1/driver/jobs` returning only pending bookings within `JOB_RADIUS_KM` (default 5) of an online, verified driver; same check on accept.
-4. **Item 4 – delivery OTP**: generate on arrival at drop-off, hashed, expiry, max attempts, resend with cooldown.
+4. **Item 4 – delivery OTP**: generate on arrival at drop-off, expiry, max attempts, resend with cooldown. Stored in plain text server-side because the customer must be able to read it in their app; never returned to the driver.
 5. **Item 3 – vehicle check**: driver vehicle registration, plate confirmation at pickup, customer notification with plate.
 6. **Item 5 – pricing**: configurable commission + platform fee, fare breakdown from the API, customer app uses it.
 7. **Item 6 – invoices**: invoice on completion with GST billing snapshot, list/download in customer app, email.
 8. **P2**: business invoices under company name (falls out of 7).
+
+## Status on branch `feat/driver-verification`
+
+| Item | State |
+| --- | --- |
+| 1 Verification | API, migration, admin review screen and driver sign-in/upload/status screens written. API gate tested. Driver upload not yet run on a device (needs a new dev build and the migration applied). |
+| 2 Radius | API only (`GET /v1/driver/jobs`, accept re-check), tested. Driver home is still the `SAMPLE_JOB` demo; bookings still in the in-memory store. |
+| 4 Delivery OTP | API only, tested. Customer app does not show the OTP yet (still reads the old `delivery_pin`). |
+| 3, 5, 6 | Not started. |
+
+## Going live with item 1
+
+1. Review and apply `supabase/migrations/20261202000000_driver_verification.sql` **before** deploying the API. With a Supabase key set, the API reads `driver_verifications`; without the table, going online, accept and transition return 500.
+2. Audit existing roles: the old sign-up trigger took the role from client-writable metadata. Check every `user_roles` row with `role <> 'customer'` and remove any nobody granted.
+3. First admin: create an email/password user in Supabase Auth, then `insert into public.user_roles (user_id, role) values ('<uuid>', 'admin');`.
+4. Set `ADMIN_ALLOWED_ORIGINS` on Render to the admin console's URL, and `VITE_API_BASE_URL` / `VITE_SUPABASE_*` for the admin build.
+5. Rebuild the driver dev build (new native modules: `expo-image-picker`, `expo-secure-store`, MSG91 widget).

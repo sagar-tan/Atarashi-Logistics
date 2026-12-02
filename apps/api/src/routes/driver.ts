@@ -76,10 +76,21 @@ export async function driverRoutes(app: FastifyInstance) {
       matches.map((m) => m.booking.pickup.coordinates)
     );
 
+    // Job cards are a whitelist: no names, phone numbers or customer id until the driver accepts.
     return reply.send({
       radius_km: radiusKm,
       jobs: matches.map((m, i) => ({
-        ...withoutHandoverCodes(m.booking),
+        id: m.booking.id,
+        status: m.booking.status,
+        vehicle_type: m.booking.vehicle_type,
+        parcel_size: m.booking.parcel_size,
+        payment_method: m.booking.payment_method,
+        pickup: m.booking.pickup,
+        dropoff: { address: m.booking.dropoff.address, coordinates: m.booking.dropoff.coordinates },
+        distance_km: m.booking.distance_km,
+        duration_mins: m.booking.duration_mins,
+        fare_paise: m.booking.fare_paise,
+        created_at: m.booking.created_at,
         pickup_distance_km: m.pickup_distance_km,
         pickup_road_distance_km: legs[i]?.road_distance_km ?? null,
         pickup_eta_mins: legs[i]?.eta_mins ?? null,

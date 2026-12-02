@@ -1,4 +1,5 @@
 import Fastify, { type FastifyReply, type FastifyRequest, type FastifyServerOptions } from 'fastify';
+import cors from '@fastify/cors';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { healthRoutes } from './routes/health.js';
 import { pricingRoutes } from './routes/pricing.js';
@@ -118,6 +119,19 @@ export function buildApp(opts: AppOptions = {}) {
       : supabaseUrl && supabaseKey
       ? createClient(supabaseUrl, supabaseKey)
       : null;
+
+  // Browser clients (the admin console) send an Authorization header, which triggers a CORS preflight.
+  // Only listed origins are allowed. The mobile apps send no Origin header and are unaffected.
+  const allowedOrigins = (process.env.ADMIN_ALLOWED_ORIGINS ?? 'http://localhost:5173')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  app.register(cors, {
+    origin: (origin, cb) => cb(null, !origin || allowedOrigins.includes(origin)),
+    methods: ['GET', 'POST'],
+    allowedHeaders: ['authorization', 'content-type'],
+    maxAge: 600,
+  });
 
   app.decorate('store', store);
   app.decorate('supabase', supabaseClient);

@@ -89,6 +89,12 @@ test('radius filter', async (t) => {
     // Handover codes never reach drivers through the job list.
     assert.equal(body.jobs[0].pickup_otp, undefined);
     assert.equal(body.jobs[0].delivery_otp, undefined);
+    // No customer contact details before accept.
+    const raw = JSON.stringify(body);
+    assert.equal(raw.includes('+9190000000'), false);
+    for (const key of ['sender_name', 'sender_phone', 'recipient_name', 'recipient_phone', 'customer_id']) {
+      assert.equal(key in body.jobs[0], false, `${key} leaked into job card`);
+    }
     // No Google key configured: road fields are present but empty.
     assert.equal(body.jobs[0].pickup_road_distance_km, null);
   });
@@ -161,6 +167,21 @@ test('radius filter', async (t) => {
     assert.equal(res.statusCode, 403);
     assert.equal(res.json().error, 'DriverNotVerified');
   });
+});
+
+test('CORS: only listed browser origins may call the API', async () => {
+  const { app } = setup();
+  const preflight = (origin: string) =>
+    app.inject({
+      method: 'OPTIONS',
+      url: '/v1/admin/driver-verifications',
+      headers: { origin, 'access-control-request-method': 'GET', 'access-control-request-headers': 'authorization' },
+    });
+  const allowed = await preflight('http://localhost:5173');
+  assert.equal(allowed.headers['access-control-allow-origin'], 'http://localhost:5173');
+  assert.match(String(allowed.headers['access-control-allow-headers']), /authorization/);
+  const other = await preflight('https://evil.example');
+  assert.equal(other.headers['access-control-allow-origin'], undefined);
 });
 
 test('matchJobs unit behaviour', () => {
