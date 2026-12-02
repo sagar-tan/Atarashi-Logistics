@@ -6,6 +6,7 @@ import { bookingRoutes } from './routes/bookings.js';
 import { driverRoutes } from './routes/driver.js';
 import { walletRoutes } from './routes/wallet.js';
 import { userRoutes } from './routes/user.js';
+import { legalRoutes } from './routes/legal.js';
 import { MemoryStore, defaultStore } from './store/memory-store.js';
 
 export interface AuthUser {
@@ -130,6 +131,7 @@ export function buildApp(opts: AppOptions = {}) {
   app.register(driverRoutes);
   app.register(walletRoutes);
   app.register(userRoutes);
+  app.register(legalRoutes);
 
   return app;
 }
