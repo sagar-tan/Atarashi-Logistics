@@ -90,11 +90,27 @@ export const onboardingStatusResponseSchema = z.object({
   }),
 });
 
-// ---------- Driver verification (manual Aadhaar review) ----------
+// ---------- Driver verification (manual Aadhaar + driving licence review) ----------
 
 export const driverVerificationStatusSchema = z.enum(['not_submitted', 'pending_review', 'approved', 'rejected']);
 
-export const driverDocumentKindSchema = z.enum(['aadhaar_front', 'aadhaar_back']);
+export const driverDocumentKindSchema = z.enum(['aadhaar_front', 'aadhaar_back', 'licence_front', 'licence_back']);
+
+/**
+ * Indian driving licence number, e.g. HR-06 19850034761 or DL0420110149646. Spaces, dashes and slashes are
+ * ignored. Older state formats vary, so this checks the state + RTO prefix and a plausible length; an admin
+ * compares it with the photo.
+ */
+export const drivingLicenceNumberSchema = z
+  .string()
+  .transform((v) => v.toUpperCase().replace(/[\s/-]/g, ''))
+  .pipe(z.string().regex(/^[A-Z]{2}\d{2}[A-Z0-9]{7,14}$/, 'Enter a valid driving licence number'));
+
+/** Calendar date as printed on the licence, YYYY-MM-DD. Whether it has passed is checked by the API. */
+export const isoDateSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use the format YYYY-MM-DD')
+  .refine((v) => !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().startsWith(v), 'Enter a real date');
 
 /** Indian vehicle registration, e.g. KA01AB1234, KA-01-AB-1234 or 22BH1234AA. Spaces and dashes are ignored. */
 export const vehicleRegistrationSchema = z
@@ -115,6 +131,10 @@ export const driverVerificationSubmitSchema = z.object({
     .pipe(z.string().regex(/^[2-9]\d{11}$/, 'Aadhaar must be 12 digits and cannot start with 0 or 1')),
   aadhaar_front_path: z.string().min(1),
   aadhaar_back_path: z.string().min(1),
+  driving_licence_number: drivingLicenceNumberSchema,
+  driving_licence_expiry: isoDateSchema,
+  licence_front_path: z.string().min(1),
+  licence_back_path: z.string().min(1),
   vehicle_type: vehicleTypeSchema,
   vehicle_registration_number: vehicleRegistrationSchema,
 });

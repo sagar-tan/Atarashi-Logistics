@@ -1,10 +1,10 @@
--- Driver verification: manual Aadhaar review by an admin before a driver can see or accept jobs.
+-- Driver verification: manual Aadhaar + driving licence review by an admin before a driver can see or accept jobs.
 -- NOT YET APPLIED to any remote project: review, then apply with `supabase db push` or the dashboard.
 --
 -- Writes happen only in apps/api with the service key. Clients can read their own row; admins can read all.
--- Aadhaar images live in the private `driver-documents` bucket. The API hands out short-lived signed
+-- Aadhaar and licence images live in the private `driver-documents` bucket. The API hands out short-lived signed
 -- upload and read URLs, so storage.objects gets no client policies at all (default deny).
--- Only the last 4 Aadhaar digits are stored.
+-- Only the last 4 Aadhaar digits are stored. The licence number is stored in full (admins compare it with the photo).
 
 -- 1. Close the role-escalation hole: never take a role from client-writable user metadata.
 --    Every new account starts as 'customer'. The driver role is granted by POST /v1/driver/register (API),
@@ -65,6 +65,10 @@ create table public.driver_verifications (
   aadhaar_last4 text check (aadhaar_last4 ~ '^\d{4}$'),
   aadhaar_front_path text,
   aadhaar_back_path text,
+  driving_licence_number text check (driving_licence_number ~ '^[A-Z]{2}[0-9]{2}[A-Z0-9]{7,14}$'),
+  driving_licence_expiry date,
+  licence_front_path text,
+  licence_back_path text,
   vehicle_type public.vehicle_type,
   vehicle_registration_number text,
   rejection_reason text,
@@ -90,7 +94,7 @@ create policy "driver_verifications_select_self_or_admin" on public.driver_verif
 -- No insert/update/delete grants: the API (service key) is the only writer.
 grant select on public.driver_verifications to authenticated;
 
--- 4. Private bucket for Aadhaar images. 5 MB cap, images only.
+-- 4. Private bucket for Aadhaar and driving licence images. 5 MB cap, images only.
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('driver-documents', 'driver-documents', false, 5242880, array['image/jpeg', 'image/png', 'image/webp'])
 on conflict (id) do nothing;

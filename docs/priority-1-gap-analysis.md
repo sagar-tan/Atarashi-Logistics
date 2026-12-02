@@ -27,22 +27,36 @@ Cross-cutting facts that affect every item:
 - **Radius (item 2):** straight-line filter (default 5 km, config value) picks the jobs; Google Distance Matrix adds road distance and ETA for display.
 - **ERP:** separate project, out of scope here.
 
+### Product decisions (2026-12-02, second round)
+
+- **Launch area:** tier-2 cities, starting with Bhiwadi and Greater Noida. The service area and city list are config/DB driven (each city has a name, a centre or polygon, and an active flag), never hard-coded. Bookings outside an active city are refused with a clear message. Test fixtures should move off Bengaluru coordinates as they're touched.
+- **Vehicle classes:** general categories with a weight limit per class, kept in config/DB (for example 2-wheeler up to 20 kg, 3-wheeler up to 500 kg, mini truck up to 750 kg, pickup up to 1,500 kg; the final numbers are for the user to confirm). The `vehicle_type` enum stays as the key; the limits and labels live in a `vehicle_classes` table the admin can edit.
+- **Cash on delivery:** allowed, switchable from an admin setting. The driver's cash in hand is tracked as ledger entries (collected on completion, settled when deposited), with an optional per-driver cap that blocks new cash jobs.
+- **Driver pay model (item 5), still undecided:** support both models through a setting, `driver_pay_model = 'commission_percent' | 'flat_per_trip'`, with `commission_bps` (default 1000 = 10%) and `flat_driver_payout_paise` (for example 20000 = ₹200). The customer platform fee (default 2%) is separate. The fare breakdown shows: base, distance, add-ons, platform fee, and total for the customer; for ops, the driver payout and platform share. The pay model and percentages in force are copied onto each booking when it's accepted, so a later settings change doesn't rewrite past trips. Neither model is hard-coded.
+- **Invoices (item 6):** the GSTIN and invoice-number format are still pending from the user. The design takes them from settings (company legal name, address, GSTIN, number prefix, financial-year sequence). Invoices can't be issued until those are filled in, and the admin is told what's missing.
+- **Driver documents:** a driving licence is required as well as Aadhaar. **Done on this branch:**
+  - licence number, expiry, and front and back photos are part of the submission and the admin review
+  - expired licences can't be submitted or approved
+  - an approved driver whose licence expires is blocked from jobs until a renewed licence is submitted and approved
+- **Fleet vehicles (item 3):** the company will probably provide the vehicles. Vehicles become fleet records that the admin creates and assigns to a driver (with an assignment history). The pickup check compares the plate against the vehicle assigned to that driver at accept time, which is copied onto the booking. The vehicle number in the driver's application becomes optional, kept only for drivers who bring their own vehicle. Dispatch reads the vehicle type from the assigned vehicle, not the application. Until this is built, the current "driver-owned vehicle claimed on approval" logic stays.
+- **MSG91 test login:** the widget has a mock number and OTP for testing (kept out of the repo). It works only once `EXPO_PUBLIC_MSG91_WIDGET_ID` and `EXPO_PUBLIC_MSG91_TOKEN_AUTH` are set.
+
 ## Task breakdown (priority order)
 
-1. **Persistence foundation**: move bookings and driver status out of `MemoryStore` into Supabase via the API (service key), behind a store interface so tests keep using memory.
+1. **Persistence foundation**: move bookings and driver status out of `MemoryStore` into Supabase via the API (service key), behind a store interface so tests keep using memory. Add the config tables at the same time: `service_areas` (Bhiwadi, Greater Noida), `vehicle_classes` (weight limits), and `platform_settings` (COD on/off, pay model, fees, company invoice details).
 2. **Item 1 – verification**: `driver_documents` table + private storage bucket, driver sign-in (MSG91 flow already exists) and document upload, `GET /v1/driver/verification`, admin endpoints `GET /v1/admin/drivers?status=pending`, `POST /v1/admin/drivers/:id/approve|reject`, admin review screen, server gate on job list/accept/online, decision notification.
 3. **Item 2 – radius**: `GET /v1/driver/jobs` returning only pending bookings within `JOB_RADIUS_KM` (default 5) of an online, verified driver; same check on accept.
 4. **Item 4 – delivery OTP**: generate on arrival at drop-off, expiry, max attempts, resend with cooldown. Stored in plain text server-side because the customer must be able to read it in their app; never returned to the driver.
-5. **Item 3 – vehicle check**: driver vehicle registration, plate confirmation at pickup, customer notification with plate.
-6. **Item 5 – pricing**: configurable commission + platform fee, fare breakdown from the API, customer app uses it.
-7. **Item 6 – invoices**: invoice on completion with GST billing snapshot, list/download in customer app, email.
+5. **Item 3 – vehicle check**: fleet `vehicles` managed by admin + driver assignment, plate confirmation at pickup against the assigned vehicle, 200 m arrival notice to the customer with the plate.
+6. **Item 5 – pricing**: configurable pay model (percent commission or flat per trip) + platform fee, snapshot per booking, fare breakdown from the API, customer app uses it. COD toggle and driver cash-in-hand ledger.
+7. **Item 6 – invoices**: invoice on completion with GST billing snapshot, list/download in customer app, email. Blocked on the GSTIN and numbering format from the user.
 8. **P2**: business invoices under company name (falls out of 7).
 
 ## Status on branch `feat/driver-verification`
 
 | Item | State |
 | --- | --- |
-| 1 Verification | API, migration, admin review screen and driver sign-in/upload/status screens written. API gate tested. Driver upload not yet run on a device (needs a new dev build and the migration applied). |
+| 1 Verification | Aadhaar + driving licence. API, migration, admin review screen and driver sign-in/upload/status screens written. API gate tested. Driver upload not yet run on a device (needs a new dev build and the migration applied). |
 | 2 Radius | API only (`GET /v1/driver/jobs`, accept re-check), tested. Driver home is still the `SAMPLE_JOB` demo; bookings still in the in-memory store. |
 | 4 Delivery OTP | API only, tested. Customer app does not show the OTP yet (still reads the old `delivery_pin`). |
 | 3, 5, 6 | Not started. |

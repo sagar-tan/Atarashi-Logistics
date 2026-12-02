@@ -7,7 +7,7 @@ import { MemoryDocumentStorage, MemoryDriverVerificationRepo } from '../src/stor
 const BLR = { latitude: 12.9716, longitude: 77.5946 };
 const DROP = { latitude: 12.9352, longitude: 77.6245 };
 
-function setup() {
+function setup(now?: () => number) {
   const store = new MemoryStore();
   const verifications = new MemoryDriverVerificationRepo();
   const app = buildApp({
@@ -15,6 +15,7 @@ function setup() {
     verifications,
     documents: new MemoryDocumentStorage(),
     config: { reviewSlaHours: 2 },
+    now,
     logger: false,
     allowTestTokens: true,
   });
@@ -57,6 +58,18 @@ async function submitDocs(app: ReturnType<typeof buildApp>, driverToken: string,
     headers: auth(driverToken),
     payload: { kind: 'aadhaar_back', content_type: 'image/png' },
   });
+  const licenceFront = await app.inject({
+    method: 'POST',
+    url: '/v1/driver/verification/upload-url',
+    headers: auth(driverToken),
+    payload: { kind: 'licence_front' },
+  });
+  const licenceBack = await app.inject({
+    method: 'POST',
+    url: '/v1/driver/verification/upload-url',
+    headers: auth(driverToken),
+    payload: { kind: 'licence_back' },
+  });
   return app.inject({
     method: 'POST',
     url: '/v1/driver/verification/submit',
@@ -66,6 +79,10 @@ async function submitDocs(app: ReturnType<typeof buildApp>, driverToken: string,
       aadhaar_number: '2345 6789 0123',
       aadhaar_front_path: front.json().path,
       aadhaar_back_path: back.json().path,
+      driving_licence_number: 'HR-06 19850034761',
+      driving_licence_expiry: '2035-06-30',
+      licence_front_path: licenceFront.json().path,
+      licence_back_path: licenceBack.json().path,
       vehicle_type: 'bike',
       vehicle_registration_number: 'ka-01-ab-1234',
       ...overrides,
@@ -208,6 +225,8 @@ test('driver submission flow', async (t) => {
     const resubmit = await submitDocs(app, 'test-driver-d2', {
       aadhaar_front_path: 'd2/aadhaar_front-again.jpg',
       aadhaar_back_path: 'd2/aadhaar_back-again.jpg',
+      licence_front_path: 'd2/licence_front-again.jpg',
+      licence_back_path: 'd2/licence_back-again.jpg',
     });
     assert.equal(resubmit.statusCode, 409);
   });
@@ -336,5 +355,94 @@ test('admin review', async (t) => {
 
     const anon = await app.inject({ method: 'GET', url: '/v1/admin/driver-verifications' });
     assert.equal(anon.statusCode, 401);
+  });
+});
+
+test('driving licence', async (t) => {
+  await t.test('admin sees licence number, expiry and both licence photos', async () => {
+    const { app } = setup();
+    assert.equal((await submitDocs(app, 'test-driver-l1')).statusCode, 200);
+    const res = await app.inject({
+      method: 'GET',
+      url: '/v1/admin/driver-verifications/l1',
+      headers: auth('test-admin-ops1'),
+    });
+    assert.equal(res.statusCode, 200);
+    const body = res.json();
+    assert.equal(body.driving_licence_number, 'HR0619850034761');
+    assert.equal(body.driving_licence_expiry, '2035-06-30');
+    assert.equal(body.licence_expired, false);
+    assert.match(body.documents.licence_front_url, /^memory:\/\/read\/l1\/licence_front-/);
+    assert.match(body.documents.licence_back_url, /^memory:\/\/read\/l1\/licence_back-/);
+  });
+
+  await t.test('submission without licence photos, or with another driver\'s photos, is refused', async () => {
+    const { app } = setup();
+    const missing = await submitDocs(app, 'test-driver-l2', { licence_front_path: undefined });
+    assert.equal(missing.statusCode, 400);
+    const foreign = await submitDocs(app, 'test-driver-l2', { licence_back_path: 'other/licence_back-x.jpg' });
+    assert.equal(foreign.statusCode, 400);
+  });
+
+  await t.test('an expired licence cannot be submitted', async () => {
+    const { app } = setup(() => Date.parse('2026-12-02T06:00:00Z'));
+    const res = await submitDocs(app, 'test-driver-l3', { driving_licence_expiry: '2026-12-01' });
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.json().error, 'LicenceExpired');
+    // Valid through the printed date (India time).
+    assert.equal((await submitDocs(app, 'test-driver-l3', { driving_licence_expiry: '2026-12-02' })).statusCode, 200);
+  });
+
+  await t.test('a licence that expires after approval blocks jobs until a renewed one is submitted', async () => {
+    let clock = Date.parse('2026-12-02T06:00:00Z');
+    const { app, verifications } = setup(() => clock);
+    verifications.seed('l4', {
+      status: 'approved',
+      vehicle_type: 'bike',
+      driving_licence_number: 'HR0619850034761',
+      driving_licence_expiry: '2026-12-31',
+    });
+    const online = () =>
+      app.inject({
+        method: 'POST',
+        url: '/v1/driver/status',
+        headers: auth('test-driver-l4'),
+        payload: { is_online: true, location: BLR },
+      });
+    assert.equal((await online()).statusCode, 200);
+
+    clock = Date.parse('2027-01-01T06:00:00Z');
+    const blocked = await online();
+    assert.equal(blocked.statusCode, 403);
+    assert.equal(blocked.json().verification_status, 'licence_expired');
+
+    const status = await app.inject({ method: 'GET', url: '/v1/driver/verification', headers: auth('test-driver-l4') });
+    assert.equal(status.json().can_take_jobs, false);
+    assert.equal(status.json().licence_expired, true);
+    assert.equal(status.json().can_submit, true);
+
+    const renewed = await submitDocs(app, 'test-driver-l4', { driving_licence_expiry: '2046-12-31' });
+    assert.equal(renewed.statusCode, 200);
+    assert.equal(renewed.json().status, 'pending_review');
+  });
+
+  await t.test('admins cannot approve an expired licence', async () => {
+    const { app, verifications } = setup(() => Date.parse('2026-12-02T06:00:00Z'));
+    verifications.seed('l5', {
+      status: 'pending_review',
+      submitted_at: '2026-11-01T00:00:00Z',
+      vehicle_type: 'bike',
+      vehicle_registration_number: 'KA01AB9999',
+      driving_licence_number: 'HR0619850034761',
+      driving_licence_expiry: '2026-11-30',
+      licence_front_path: 'l5/licence_front-a.jpg',
+      licence_back_path: 'l5/licence_back-b.jpg',
+    });
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/admin/driver-verifications/l5/approve',
+      headers: auth('test-admin-ops1'),
+    });
+    assert.equal(res.statusCode, 409);
   });
 });

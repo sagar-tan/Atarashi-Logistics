@@ -19,6 +19,7 @@ import {
   SupabaseDriverVerificationRepo,
   type DocumentStorage,
   type DriverVerificationRepo,
+  licenceExpired,
 } from './store/driver-verification.js';
 import { loadConfig, type ApiConfig } from './config.js';
 
@@ -231,10 +232,17 @@ export function buildApp(opts: AppOptions = {}) {
     }
     const record = await app.verifications.get(request.user.id);
     const status = record?.status ?? 'not_submitted';
+    if (record && status === 'approved' && licenceExpired(record, app.now())) {
+      return reply.status(403).send({
+        error: 'DriverNotVerified',
+        message: 'Your driving licence has expired. Upload the renewed licence to take jobs again.',
+        verification_status: 'licence_expired',
+      });
+    }
     if (status !== 'approved') {
       return reply.status(403).send({
         error: 'DriverNotVerified',
-        message: 'Your Aadhaar verification must be approved by Atarashi before you can take jobs.',
+        message: 'Your Aadhaar and driving licence must be approved by Atarashi before you can take jobs.',
         verification_status: status,
       });
     }

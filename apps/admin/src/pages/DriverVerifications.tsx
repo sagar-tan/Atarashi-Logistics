@@ -18,8 +18,15 @@ function formatDate(iso: string | null) {
   return iso ? new Date(iso).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '—';
 }
 
+const DOC_SLOTS = [
+  { key: 'aadhaar_front_url', label: 'Aadhaar front' },
+  { key: 'aadhaar_back_url', label: 'Aadhaar back' },
+  { key: 'licence_front_url', label: 'Licence front' },
+  { key: 'licence_back_url', label: 'Licence back' },
+] as const;
+
 /**
- * Manual Aadhaar review queue. Oldest submissions first; anything past the review target is flagged.
+ * Manual Aadhaar + driving licence review queue. Oldest submissions first; anything past the review target is flagged.
  * Approving unlocks jobs for the driver immediately; rejecting needs a reason the driver will see.
  */
 export function DriverVerifications() {
@@ -96,7 +103,7 @@ export function DriverVerifications() {
       <section className="welcome-row">
         <div>
           <div className="date-line">DRIVER ONBOARDING</div>
-          <h1>Aadhaar verification</h1>
+          <h1>Driver verification</h1>
           <p>
             Review target: {slaHours} hours from submission. Drivers cannot go online or accept jobs until approved.
           </p>
@@ -174,7 +181,7 @@ export function DriverVerifications() {
           {!selected && !detailError && (
             <div className="review-empty">
               <strong>Select a driver</strong>
-              <p>Their Aadhaar images and vehicle details will show here.</p>
+              <p>Their Aadhaar, driving licence and vehicle details will show here.</p>
             </div>
           )}
           {detailError && <div className="form-error">{detailError}</div>}
@@ -197,6 +204,18 @@ export function DriverVerifications() {
                   <dd>XXXX XXXX {selected.aadhaar_last4}</dd>
                 </div>
                 <div>
+                  <dt>Driving licence</dt>
+                  <dd>
+                    {selected.driving_licence_number ?? 'Not provided'}
+                    {selected.driving_licence_expiry && (
+                      <span style={selected.licence_expired ? { color: '#a33b2f' } : undefined}>
+                        {' '}· valid to {selected.driving_licence_expiry}
+                        {selected.licence_expired && ' (expired)'}
+                      </span>
+                    )}
+                  </dd>
+                </div>
+                <div>
                   <dt>Vehicle</dt>
                   <dd>
                     {selected.vehicle_type} · {selected.vehicle_registration_number}
@@ -211,21 +230,22 @@ export function DriverVerifications() {
               </dl>
 
               <div className="doc-grid">
-                {(['aadhaar_front_url', 'aadhaar_back_url'] as const).map((k) => (
-                  <figure key={k}>
-                    {selected.documents[k] ? (
-                      <a href={selected.documents[k]!} target="_blank" rel="noreferrer">
-                        <img src={selected.documents[k]!} alt={k === 'aadhaar_front_url' ? 'Aadhaar front' : 'Aadhaar back'} />
+                {DOC_SLOTS.map(({ key, label }) => (
+                  <figure key={key}>
+                    {selected.documents[key] ? (
+                      <a href={selected.documents[key]!} target="_blank" rel="noreferrer">
+                        <img src={selected.documents[key]!} alt={label} />
                       </a>
                     ) : (
                       <div className="doc-missing">Image unavailable</div>
                     )}
-                    <figcaption>{k === 'aadhaar_front_url' ? 'Front' : 'Back'}</figcaption>
+                    <figcaption>{label}</figcaption>
                   </figure>
                 ))}
               </div>
               <p className="hint">
-                Check the name matches, the photo is clear, and the last 4 digits match {selected.aadhaar_last4}. Links
+                Check the name matches on both documents, the photos are clear, the Aadhaar ends in {selected.aadhaar_last4}, and
+                the licence number and expiry match the licence photo. Links
                 expire in {Math.round(selected.documents.expires_in_seconds / 60)} min; reopen the driver to refresh.
               </p>
 

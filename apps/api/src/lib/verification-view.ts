@@ -1,17 +1,20 @@
-import type { DriverVerificationRecord } from '../store/driver-verification.js';
+import { canSubmitDocuments, licenceExpired, type DriverVerificationRecord } from '../store/driver-verification.js';
 
 /** What the driver sees about their own verification. Never includes storage paths. */
-export function driverVerificationView(r: DriverVerificationRecord, slaHours: number) {
+export function driverVerificationView(r: DriverVerificationRecord, slaHours: number, now = Date.now()) {
+  const expired = licenceExpired(r, now);
   const expected =
     r.status === 'pending_review' && r.submitted_at
       ? new Date(new Date(r.submitted_at).getTime() + slaHours * 3_600_000).toISOString()
       : null;
   return {
     status: r.status,
-    can_take_jobs: r.status === 'approved',
-    can_submit: r.status === 'not_submitted' || r.status === 'rejected',
+    can_take_jobs: r.status === 'approved' && !expired,
+    can_submit: canSubmitDocuments(r, now),
     full_name: r.full_name,
     aadhaar_last4: r.aadhaar_last4,
+    driving_licence_expiry: r.driving_licence_expiry,
+    licence_expired: expired,
     vehicle_type: r.vehicle_type,
     vehicle_registration_number: r.vehicle_registration_number,
     rejection_reason: r.status === 'rejected' ? r.rejection_reason : null,
@@ -30,6 +33,9 @@ export function adminQueueView(r: DriverVerificationRecord, slaHours: number, no
     status: r.status,
     full_name: r.full_name,
     aadhaar_last4: r.aadhaar_last4,
+    driving_licence_number: r.driving_licence_number,
+    driving_licence_expiry: r.driving_licence_expiry,
+    licence_expired: licenceExpired(r, now),
     vehicle_type: r.vehicle_type,
     vehicle_registration_number: r.vehicle_registration_number,
     rejection_reason: r.rejection_reason,

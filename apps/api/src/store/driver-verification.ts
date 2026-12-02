@@ -1,5 +1,5 @@
 /**
- * Driver verification persistence (manual Aadhaar review).
+ * Driver verification persistence (manual Aadhaar + driving licence review).
  *
  * Verification decisions must survive restarts, so production uses Supabase
  * (`driver_verifications` table + private `driver-documents` bucket). Tests and
@@ -17,6 +17,12 @@ export interface DriverVerificationRecord {
   aadhaar_last4: string | null;
   aadhaar_front_path: string | null;
   aadhaar_back_path: string | null;
+  /** Normalised, e.g. HR0619850034761. */
+  driving_licence_number: string | null;
+  /** YYYY-MM-DD as printed on the licence. */
+  driving_licence_expiry: string | null;
+  licence_front_path: string | null;
+  licence_back_path: string | null;
   vehicle_type: VehicleType | null;
   vehicle_registration_number: string | null;
   rejection_reason: string | null;
@@ -61,6 +67,10 @@ export function emptyVerification(driverId: string): DriverVerificationRecord {
     aadhaar_last4: null,
     aadhaar_front_path: null,
     aadhaar_back_path: null,
+    driving_licence_number: null,
+    driving_licence_expiry: null,
+    licence_front_path: null,
+    licence_back_path: null,
     vehicle_type: null,
     vehicle_registration_number: null,
     rejection_reason: null,
@@ -75,6 +85,25 @@ export function emptyVerification(driverId: string): DriverVerificationRecord {
 /** Storage path for a driver's document. The driver id prefix is what the submit check relies on. */
 export function documentPath(driverId: string, kind: DriverDocumentKind, ext: string, nonce: string): string {
   return `${driverId}/${kind}-${nonce}.${ext}`;
+}
+
+/** Today's calendar date in India (IST, UTC+5:30), YYYY-MM-DD. Licence expiry dates are Indian dates. */
+export function indiaDate(nowMs: number): string {
+  return new Date(nowMs + 330 * 60_000).toISOString().slice(0, 10);
+}
+
+/** A licence is valid through its printed expiry date and stops counting the day after. */
+export function licenceExpired(r: Pick<DriverVerificationRecord, 'driving_licence_expiry'>, nowMs: number): boolean {
+  return !!r.driving_licence_expiry && r.driving_licence_expiry < indiaDate(nowMs);
+}
+
+/**
+ * Documents can be (re)submitted when nothing was sent yet, after a rejection, or when an approved driver's
+ * licence has expired and needs renewing.
+ */
+export function canSubmitDocuments(r: DriverVerificationRecord | null, nowMs: number): boolean {
+  if (!r) return true;
+  return r.status === 'not_submitted' || r.status === 'rejected' || (r.status === 'approved' && licenceExpired(r, nowMs));
 }
 
 export function isOwnDocumentPath(driverId: string, kind: DriverDocumentKind, path: string): boolean {

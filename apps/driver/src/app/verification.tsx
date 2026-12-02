@@ -1,6 +1,7 @@
 /**
  * Driver verification. Shows one of:
- * - the Aadhaar + vehicle form (not submitted, or rejected with the admin's reason)
+ * - the Aadhaar + driving licence + vehicle form (not submitted, rejected with the admin's reason, or an
+ *   approved driver whose licence has expired)
  * - "under review" with the target time (pending)
  * The driver cannot reach the shift screen until an admin approves; the API enforces the same rule.
  */
@@ -89,6 +90,7 @@ export default function VerificationScreen() {
       ) : (
         <SubmissionForm
           rejectionReason={verification.status === 'rejected' ? verification.rejection_reason : null}
+          licenceExpired={verification.licence_expired}
           slaHours={verification.review_sla_hours}
           onSubmitted={refresh}
         />
@@ -151,13 +153,28 @@ function PendingReview(props: {
   );
 }
 
-function SubmissionForm(props: { rejectionReason: string | null; slaHours: number; onSubmitted: () => Promise<void> }) {
+type Photos = Record<DriverDocumentKind, PickedImage | null>;
+const NO_PHOTOS: Photos = { aadhaar_front: null, aadhaar_back: null, licence_front: null, licence_back: null };
+const PHOTO_LABEL: Record<DriverDocumentKind, string> = {
+  aadhaar_front: 'Aadhaar front',
+  aadhaar_back: 'Aadhaar back',
+  licence_front: 'Licence front',
+  licence_back: 'Licence back',
+};
+
+function SubmissionForm(props: {
+  rejectionReason: string | null;
+  licenceExpired: boolean;
+  slaHours: number;
+  onSubmitted: () => Promise<void>;
+}) {
   const [fullName, setFullName] = useState('');
   const [aadhaar, setAadhaar] = useState('');
+  const [licenceNumber, setLicenceNumber] = useState('');
+  const [licenceExpiry, setLicenceExpiry] = useState('');
   const [vehicleType, setVehicleType] = useState<VehicleType>('bike');
   const [plate, setPlate] = useState('');
-  const [front, setFront] = useState<PickedImage | null>(null);
-  const [back, setBack] = useState<PickedImage | null>(null);
+  const [photos, setPhotos] = useState<Photos>(NO_PHOTOS);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -168,7 +185,7 @@ function SubmissionForm(props: { rejectionReason: string | null; slaHours: numbe
         ? await ImagePicker.requestCameraPermissionsAsync()
         : await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
-      Alert.alert('Permission needed', `Allow ${source === 'camera' ? 'camera' : 'photo'} access to add your Aadhaar image.`);
+      Alert.alert('Permission needed', `Allow ${source === 'camera' ? 'camera' : 'photo'} access to add your document photo.`);
       return;
     }
     const opts: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], quality: 0.7, allowsEditing: true };
@@ -177,16 +194,16 @@ function SubmissionForm(props: { rejectionReason: string | null; slaHours: numbe
     if (result.canceled || !result.assets[0]) return;
     const asset = result.assets[0];
     const img = { uri: asset.uri, mimeType: asset.mimeType ?? 'image/jpeg' };
-    if (kind === 'aadhaar_front') setFront(img);
-    else setBack(img);
+    setPhotos((p) => ({ ...p, [kind]: img }));
     setErrors((e) => ({ ...e, [kind]: '' }));
   };
 
   const onSubmit = async () => {
     setSubmitError(null);
     const nextErrors: Record<string, string> = {};
-    if (!front) nextErrors.aadhaar_front = 'Add a photo of the front of your Aadhaar';
-    if (!back) nextErrors.aadhaar_back = 'Add a photo of the back of your Aadhaar';
+    for (const kind of Object.keys(PHOTO_LABEL) as DriverDocumentKind[]) {
+      if (!photos[kind]) nextErrors[kind] = `Add a photo of the ${PHOTO_LABEL[kind].toLowerCase()}`;
+    }
 
     // Validate the typed fields with the same schema the API uses (paths are placeholders here).
     const check = driverVerificationSubmitSchema.safeParse({
@@ -194,6 +211,10 @@ function SubmissionForm(props: { rejectionReason: string | null; slaHours: numbe
       aadhaar_number: aadhaar,
       aadhaar_front_path: 'pending',
       aadhaar_back_path: 'pending',
+      driving_licence_number: licenceNumber,
+      driving_licence_expiry: licenceExpiry,
+      licence_front_path: 'pending',
+      licence_back_path: 'pending',
       vehicle_type: vehicleType,
       vehicle_registration_number: plate,
     });
@@ -205,15 +226,22 @@ function SubmissionForm(props: { rejectionReason: string | null; slaHours: numbe
 
     setSubmitting(true);
     try {
-      const [frontPath, backPath] = await Promise.all([
-        driverApi.uploadDocument('aadhaar_front', front!.uri, front!.mimeType),
-        driverApi.uploadDocument('aadhaar_back', back!.uri, back!.mimeType),
+      const upload = (kind: DriverDocumentKind) => driverApi.uploadDocument(kind, photos[kind]!.uri, photos[kind]!.mimeType);
+      const [frontPath, backPath, licenceFrontPath, licenceBackPath] = await Promise.all([
+        upload('aadhaar_front'),
+        upload('aadhaar_back'),
+        upload('licence_front'),
+        upload('licence_back'),
       ]);
       await driverApi.submitVerification({
         full_name: fullName.trim(),
         aadhaar_number: aadhaar,
         aadhaar_front_path: frontPath,
         aadhaar_back_path: backPath,
+        driving_licence_number: licenceNumber,
+        driving_licence_expiry: licenceExpiry,
+        licence_front_path: licenceFrontPath,
+        licence_back_path: licenceBackPath,
         vehicle_type: vehicleType,
         vehicle_registration_number: plate,
       });
@@ -225,10 +253,56 @@ function SubmissionForm(props: { rejectionReason: string | null; slaHours: numbe
     }
   };
 
+  const photoPair = (kinds: [DriverDocumentKind, DriverDocumentKind]) => (
+    <View style={styles.photoRow}>
+      {kinds.map((kind) => {
+        const img = photos[kind];
+        return (
+          <View key={kind} style={styles.photoCol}>
+            <View style={[styles.photoBox, errors[kind] ? styles.photoBoxError : null]}>
+              {img ? (
+                <Image source={{ uri: img.uri }} style={styles.photo} contentFit="cover" />
+              ) : (
+                <Text style={styles.hint}>{PHOTO_LABEL[kind]}</Text>
+              )}
+            </View>
+            <View style={styles.photoButtons}>
+              <Pressable
+                style={styles.iconBtn}
+                accessibilityRole="button"
+                accessibilityLabel={`Take photo of ${PHOTO_LABEL[kind]}`}
+                onPress={() => pick(kind, 'camera')}
+              >
+                <Camera size={18} color={theme.colors.textPrimary} />
+              </Pressable>
+              <Pressable
+                style={styles.iconBtn}
+                accessibilityRole="button"
+                accessibilityLabel={`Choose photo of ${PHOTO_LABEL[kind]}`}
+                onPress={() => pick(kind, 'library')}
+              >
+                <ImagePlus size={18} color={theme.colors.textPrimary} />
+              </Pressable>
+            </View>
+            {errors[kind] ? <Text style={styles.fieldError}>{errors[kind]}</Text> : null}
+          </View>
+        );
+      })}
+    </View>
+  );
+
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-        {props.rejectionReason ? (
+        {props.licenceExpired && !props.rejectionReason ? (
+          <NeomorphCard style={[styles.banner, styles.bannerError]}>
+            <ShieldAlert size={20} color={theme.colors.error} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.bannerTitle}>Your driving licence has expired</Text>
+              <Text style={styles.body}>Upload your renewed licence with your other details to take jobs again.</Text>
+            </View>
+          </NeomorphCard>
+        ) : props.rejectionReason ? (
           <NeomorphCard style={[styles.banner, styles.bannerError]}>
             <ShieldAlert size={20} color={theme.colors.error} />
             <View style={{ flex: 1 }}>
@@ -243,7 +317,7 @@ function SubmissionForm(props: { rejectionReason: string | null; slaHours: numbe
             <View style={{ flex: 1 }}>
               <Text style={styles.bannerTitle}>Verify your identity</Text>
               <Text style={styles.body}>
-                Upload your Aadhaar and vehicle details. An Atarashi admin reviews them, usually within {props.slaHours}{' '}
+                Upload your Aadhaar, driving licence and vehicle details. An Atarashi admin reviews them, usually within {props.slaHours}{' '}
                 hours. You can take jobs once approved.
               </Text>
             </View>
@@ -262,41 +336,27 @@ function SubmissionForm(props: { rejectionReason: string | null; slaHours: numbe
         />
 
         <Text style={styles.section}>Aadhaar photos</Text>
-        <View style={styles.photoRow}>
-          {(['aadhaar_front', 'aadhaar_back'] as const).map((kind) => {
-            const img = kind === 'aadhaar_front' ? front : back;
-            return (
-              <View key={kind} style={styles.photoCol}>
-                <View style={[styles.photoBox, errors[kind] ? styles.photoBoxError : null]}>
-                  {img ? (
-                    <Image source={{ uri: img.uri }} style={styles.photo} contentFit="cover" />
-                  ) : (
-                    <Text style={styles.hint}>{kind === 'aadhaar_front' ? 'Front' : 'Back'}</Text>
-                  )}
-                </View>
-                <View style={styles.photoButtons}>
-                  <Pressable
-                    style={styles.iconBtn}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Take photo of Aadhaar ${kind === 'aadhaar_front' ? 'front' : 'back'}`}
-                    onPress={() => pick(kind, 'camera')}
-                  >
-                    <Camera size={18} color={theme.colors.textPrimary} />
-                  </Pressable>
-                  <Pressable
-                    style={styles.iconBtn}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Choose photo of Aadhaar ${kind === 'aadhaar_front' ? 'front' : 'back'}`}
-                    onPress={() => pick(kind, 'library')}
-                  >
-                    <ImagePlus size={18} color={theme.colors.textPrimary} />
-                  </Pressable>
-                </View>
-                {errors[kind] ? <Text style={styles.fieldError}>{errors[kind]}</Text> : null}
-              </View>
-            );
-          })}
-        </View>
+        {photoPair(['aadhaar_front', 'aadhaar_back'])}
+
+        <Text style={styles.section}>Driving licence</Text>
+        <Input
+          label="Licence number"
+          value={licenceNumber}
+          onChangeText={(t) => setLicenceNumber(t.toUpperCase())}
+          autoCapitalize="characters"
+          placeholder="HR06 19850034761"
+          error={errors.driving_licence_number}
+        />
+        <Input
+          label="Valid until"
+          value={licenceExpiry}
+          onChangeText={(t) => setLicenceExpiry(t.replace(/[^\d-]/g, '').slice(0, 10))}
+          keyboardType="numbers-and-punctuation"
+          placeholder="YYYY-MM-DD"
+          error={errors.driving_licence_expiry}
+          helperText="The 'valid till' date printed on your licence (non-transport)."
+        />
+        {photoPair(['licence_front', 'licence_back'])}
 
         <Text style={styles.section}>Your vehicle</Text>
         <View style={styles.vehicleRow}>

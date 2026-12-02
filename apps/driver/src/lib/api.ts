@@ -49,6 +49,9 @@ export interface DriverVerification {
   can_submit: boolean;
   full_name: string | null;
   aadhaar_last4: string | null;
+  /** YYYY-MM-DD */
+  driving_licence_expiry: string | null;
+  licence_expired: boolean;
   vehicle_type: VehicleType | null;
   vehicle_registration_number: string | null;
   rejection_reason: string | null;
@@ -63,6 +66,11 @@ export interface VerificationSubmission {
   aadhaar_number: string;
   aadhaar_front_path: string;
   aadhaar_back_path: string;
+  driving_licence_number: string;
+  /** YYYY-MM-DD */
+  driving_licence_expiry: string;
+  licence_front_path: string;
+  licence_back_path: string;
   vehicle_type: VehicleType;
   vehicle_registration_number: string;
 }
