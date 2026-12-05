@@ -200,23 +200,34 @@ test('Google road distance enriches cards and fails soft', async (t) => {
     globalThis.fetch = realFetch;
   });
 
-  globalThis.fetch = (async () =>
-    new Response(
-      JSON.stringify({
-        status: 'OK',
-        rows: [
-          {
-            elements: [
-              { status: 'OK', distance: { value: 1830 }, duration: { value: 420 } },
-              { status: 'ZERO_RESULTS' },
-            ],
-          },
-        ],
-      })
-    )) as typeof fetch;
+  let sentUrl = '';
+  let sentInit: RequestInit = {};
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    sentUrl = String(url);
+    sentInit = init ?? {};
+    // Routes API returns elements in any order; proto3 JSON omits a 0 destinationIndex.
+    return new Response(
+      JSON.stringify([
+        { originIndex: 0, destinationIndex: 1, status: {}, condition: 'ROUTE_NOT_FOUND' },
+        { status: {}, condition: 'ROUTE_EXISTS', distanceMeters: 1830, duration: '420s' },
+      ])
+    );
+  }) as typeof fetch;
   const legs = await roadLegs('key', DRIVER, [NEAR, EDGE]);
   assert.deepEqual(legs[0], { road_distance_km: 1.83, eta_mins: 7 });
   assert.equal(legs[1], null);
+  assert.match(sentUrl, /routes\.googleapis\.com\/distanceMatrix\/v2:computeRouteMatrix/);
+  const headers = sentInit.headers as Record<string, string>;
+  assert.equal(headers['X-Goog-Api-Key'], 'key');
+  assert.ok(headers['X-Goog-FieldMask']);
+  assert.equal(JSON.parse(String(sentInit.body)).destinations.length, 2);
+
+  // An error payload (an object, not an array) falls back to nulls.
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ error: { code: 403, status: 'PERMISSION_DENIED' } }), {
+      status: 403,
+    })) as typeof fetch;
+  assert.deepEqual(await roadLegs('key', DRIVER, [NEAR]), [null]);
 
   globalThis.fetch = (async () => {
     throw new Error('network down');

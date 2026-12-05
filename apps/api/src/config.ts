@@ -28,7 +28,7 @@ export interface ApiConfig {
   jobRadiusKm: number;
   /** A driver's last reported location older than this is treated as unknown (no jobs offered). */
   driverLocationMaxAgeSeconds: number;
-  /** Server-side Google Maps key for Distance Matrix (road distance / ETA on job cards). Optional. */
+  /** Server-side Google Maps key for the Routes API route matrix (road distance / ETA on job cards). Optional. */
   googleMapsServerKey: string | null;
   deliveryOtp: DeliveryOtpConfig;
 }

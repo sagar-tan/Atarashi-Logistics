@@ -24,7 +24,7 @@ Cross-cutting facts that affect every item:
 - **Aadhaar review:** 2-hour review target (like the rental KYC queue). Admin queue is oldest-first and flags anything past 2 h. The driver sees "under review, usually within 2 hours" and the expected time. The driver learns the decision **in the app only** (no SMS or push for now).
 - **Arrival notice (item 3):** when the driver is within **100–200 m of pickup (inbound)**, the customer is notified with the driver's vehicle number. Geofence distance is a config value, default 200 m.
 - **Platform fee (item 5):** user pays a **2% platform fee**, editable from the admin panel together with the 10% driver commission (needs a settings table and admin endpoints, not env vars).
-- **Radius (item 2):** straight-line filter (default 5 km, config value) picks the jobs; Google Distance Matrix adds road distance and ETA for display.
+- **Radius (item 2):** straight-line filter (default 5 km, config value) picks the jobs; the Google Routes API route matrix adds road distance and ETA for display.
 - **ERP:** separate project, out of scope here.
 
 ### Product decisions (2026-12-02, second round)
