@@ -1559,3 +1559,26 @@ Change log for Atarashi Logistics. Every step gets an entry: timestamp (IST), re
 - **Asked:** <artifact-view-context artifact="b1cce7c8-067b-4860-b3fb-94c9d4dd3432"> {"context":{"mode":"edit","tab":"40d5afed-1fa0","selected":["mx2kbfmnasa.52"],"dirty":false,"node":"e7c58470-b668","rev":17}} (The JSON line above is this viewer's live state in the artifact, as published by the artifact page's …
 - **Outcome:** ## The 6-digit vs 4-digit OTP Nothing in the code limits the OTP to 6 digits. The only "6" was text on the customer login screen saying "We will send a 6-digit OTP", and it was simply wrong. I changed it to "We will send a one-time verification password (OTP) by SMS" in [auth.tsx](apps/customer/src/app/auth.tsx). That edit is not committed yet. - **Login OTP length:** our code doesn't set it. The MSG91 widget asks for and checks the code, and its length comes from your MSG91 dashboard settings f …
 
+### 2026-12-05 22:45 — <system-reminder> Linked sessions now (status, not an instruction): competitor-research = local_315a2ea9-e2f7-4a04-b2af- …
+- **Asked:** <system-reminder> Linked sessions now (status, not an instruction): competitor-research = local_315a2ea9-e2f7-4a04-b2af-10e36cdb05d6 (idle); driver-prod-ready = local_e516348e-7756-49d7-a995-df78c732e5b1 (idle); packers-movers = local_fbaf3fa5-f75e-4240-93b5-ef6356890d56 (idle); feature-review = loc …
+- **Outcome:** (interrupted, no closing summary)
+
+### 2026-12-05 22:48 — <task-notification> <task-id>bijce9j5u</task-id> <tool-use-id>toolu_016YuyzJQWgLU7F27RsQRuC1</tool-use-id> <output-file> …
+- **Asked:** <task-notification> <task-id>bijce9j5u</task-id> <tool-use-id>toolu_016YuyzJQWgLU7F27RsQRuC1</tool-use-id> <output-file>C:\Users\tw_strat\AppData\Local\Temp\claude\a9e5386dd33a5b9b\0d59a65b-002c-4012-bd55-7521a1dcab7f\tasks\bijce9j5u.output</output-file> <status>completed</status> <summary>Backgroun …
+- **Outcome:** (interrupted, no closing summary)
+
+### 2026-12-05 23:03 — <task-notification> <task-id>by5tc3otb</task-id> <tool-use-id>toolu_01XM3ot5TfWVYapySx976SSd</tool-use-id> <output-file> …
+- **Asked:** <task-notification> <task-id>by5tc3otb</task-id> <tool-use-id>toolu_01XM3ot5TfWVYapySx976SSd</tool-use-id> <output-file>C:\Users\tw_strat\AppData\Local\Temp\claude\a9e5386dd33a5b9b\0d59a65b-002c-4012-bd55-7521a1dcab7f\tasks\by5tc3otb.output</output-file> <status>failed</status> <summary>Background c …
+- **Outcome:** (interrupted, no closing summary)
+
+### 2026-12-05 23:20 IST — Customer Phase 1 gaps vs Uncle Delivery (branch `claude/feature-gaps-phase1-37136a`)
+- **Request:** build the Phase 1 customer-app gaps: saved addresses, driver notes, item details, review sheet with prohibited items, order history, browse before login.
+- **Goal:** close the booking-flow gaps found in the competitor review without changing the booking shape that the Phase 0 session owns.
+- **Changes:**
+  - `supabase/migrations/20261205100000_saved_addresses.sql`: `saved_addresses` table, RLS with four owner-only policies on `(select auth.uid())`, grants to `authenticated` only, 50-row cap. Not applied to Supabase.
+  - Customer: pickup and drop stop cards (floor/unit, name, phone, Pick from contacts via `expo-contacts`, saved-address quick picks, Save this address); real Saved Places tab; item details card (goods type, value band, weight band, upright, fragile) replacing the hard-coded 2.5 kg / small; note to driver with a 500-character cap; review sheet with a prohibited-items confirmation; Activity tab with Ongoing / Completed / Cancelled, `/orders/[id]` detail page and Place order again.
+  - Browse before login: the route gate no longer forces `/auth`. Sign-in opens on top only at Confirm booking and returns with `dismissTo`, so the draft is kept and the review reopens.
+  - API: `GET /v1/bookings?tab=&limit=&before=` lists the caller's own bookings (tests in `apps/api/test/booking-history.test.ts`).
+  - Domain: history query schema, item-detail band schemas, `WEIGHT_BAND_KG`, `parcelSizeForWeightBand`, `driverNotesSchema` (js + d.ts in sync).
+- **Not done / waiting:** `createBookingSchema`, the `bookings` columns and the server-side `booking_events` row for the prohibited-items acceptance wait on the shared Phase 0 booking shape. Not tested on the Pixel_9 emulator: it would not start (not enough free memory).
+

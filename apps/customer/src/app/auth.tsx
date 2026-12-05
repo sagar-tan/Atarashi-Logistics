@@ -29,7 +29,6 @@ import {
   X,
 } from 'lucide-react-native';
 import { supabase } from '@/lib/supabase';
-import { goHome } from '@/lib/post-auth';
 import {
   DEFAULT_OTP_LENGTH,
   getOtpSettings,
@@ -132,7 +131,9 @@ export default function AuthScreen() {
     try {
       const status = await refreshStatus();
       if (status?.onboarding_completed) {
-        goHome();
+        // The route gate in _layout returns to the home screen underneath (keeping any booking draft).
+        // Navigating here too would race it and could replace that screen with a fresh one.
+        return;
       } else {
         router.replace('/onboarding' as any);
       }
