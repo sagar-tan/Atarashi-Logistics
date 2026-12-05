@@ -107,16 +107,22 @@ export interface OnboardingStatusResponse {
 }
 export declare const onboardingStatusResponseSchema: z.ZodType<OnboardingStatusResponse>;
 
-// ---------- Driver verification (manual Aadhaar review) ----------
+// ---------- Driver verification (manual Aadhaar + driving licence review) ----------
 
 export type DriverVerificationStatus = 'not_submitted' | 'pending_review' | 'approved' | 'rejected';
 export declare const driverVerificationStatusSchema: z.ZodType<DriverVerificationStatus>;
 
-export type DriverDocumentKind = 'aadhaar_front' | 'aadhaar_back';
+export type DriverDocumentKind = 'aadhaar_front' | 'aadhaar_back' | 'licence_front' | 'licence_back';
 export declare const driverDocumentKindSchema: z.ZodType<DriverDocumentKind>;
 
 /** Normalises to upper case without spaces or dashes, e.g. "KA01AB1234". */
 export declare const vehicleRegistrationSchema: z.ZodType<string, string>;
+
+/** Normalises to upper case without spaces, dashes or slashes, e.g. "HR0619850034761". */
+export declare const drivingLicenceNumberSchema: z.ZodType<string, string>;
+
+/** YYYY-MM-DD calendar date. */
+export declare const isoDateSchema: z.ZodType<string, string>;
 
 export interface DriverVerificationSubmitInput {
   full_name: string;
@@ -124,6 +130,11 @@ export interface DriverVerificationSubmitInput {
   aadhaar_number: string;
   aadhaar_front_path: string;
   aadhaar_back_path: string;
+  driving_licence_number: string;
+  /** YYYY-MM-DD */
+  driving_licence_expiry: string;
+  licence_front_path: string;
+  licence_back_path: string;
   vehicle_type: VehicleType;
   vehicle_registration_number: string;
 }

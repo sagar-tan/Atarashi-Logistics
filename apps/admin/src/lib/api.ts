@@ -9,6 +9,10 @@ export interface VerificationRow {
   status: VerificationStatus;
   full_name: string | null;
   aadhaar_last4: string | null;
+  driving_licence_number: string | null;
+  /** YYYY-MM-DD */
+  driving_licence_expiry: string | null;
+  licence_expired: boolean;
   vehicle_type: 'bike' | 'auto' | 'car' | 'pickup' | null;
   vehicle_registration_number: string | null;
   rejection_reason: string | null;
@@ -20,7 +24,13 @@ export interface VerificationRow {
 }
 
 export interface VerificationDetail extends VerificationRow {
-  documents: { aadhaar_front_url: string | null; aadhaar_back_url: string | null; expires_in_seconds: number };
+  documents: {
+    aadhaar_front_url: string | null;
+    aadhaar_back_url: string | null;
+    licence_front_url: string | null;
+    licence_back_url: string | null;
+    expires_in_seconds: number;
+  };
 }
 
 export type MoveStatus =
