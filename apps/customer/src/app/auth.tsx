@@ -26,8 +26,10 @@ import {
   Smartphone,
   Sparkles,
   User,
+  X,
 } from 'lucide-react-native';
 import { supabase } from '@/lib/supabase';
+import { goHome } from '@/lib/post-auth';
 import {
   DEFAULT_OTP_LENGTH,
   getOtpSettings,
@@ -130,7 +132,7 @@ export default function AuthScreen() {
     try {
       const status = await refreshStatus();
       if (status?.onboarding_completed) {
-        router.replace('/');
+        goHome();
       } else {
         router.replace('/onboarding' as any);
       }
@@ -320,6 +322,16 @@ export default function AuthScreen() {
               accessibilityLabel="Back"
             >
               <ChevronLeft size={22} color="#111813" />
+            </Pressable>
+          ) : router.canGoBack() ? (
+            <Pressable
+              onPress={() => router.back()}
+              style={styles.backButton}
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+              accessibilityRole="button"
+              accessibilityLabel="Close sign in and keep browsing"
+            >
+              <X size={22} color="#111813" />
             </Pressable>
           ) : (
             <View style={{ width: 40 }} />
