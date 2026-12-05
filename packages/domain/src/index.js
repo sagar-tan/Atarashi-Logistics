@@ -46,6 +46,37 @@ export const bookingHistoryQuerySchema = z.object({
   before: z.string().datetime().optional(),
 });
 
+// ---------- Item details (what is being sent) ----------
+
+export const goodsTypeSchema = z.enum([
+  'documents', 'food', 'clothing', 'electronics', 'household', 'medicines', 'auto_parts', 'other',
+]);
+export const goodsValueBandSchema = z.enum(['lt_1k', '1k_5k', '5k_20k', '20k_50k', 'gt_50k']);
+export const weightBandSchema = z.enum(['lt_1kg', '1_5kg', '5_10kg', '10_20kg', '20_50kg', '50_100kg', 'gt_100kg']);
+
+export const itemDetailsSchema = z.object({
+  goods_type: goodsTypeSchema,
+  value_band: goodsValueBandSchema,
+  weight_band: weightBandSchema,
+  upright: z.boolean().default(false),
+  fragile: z.boolean().default(false),
+});
+
+/** Weight in kg stored for a band: its upper bound (0.5 kg under 1 kg, 150 kg above 100 kg). */
+export const WEIGHT_BAND_KG = {
+  lt_1kg: 0.5, '1_5kg': 5, '5_10kg': 10, '10_20kg': 20, '20_50kg': 50, '50_100kg': 100, gt_100kg: 150,
+};
+
+/** Legacy parcel_size from a weight band: small up to 5 kg, medium up to 20 kg, large above. */
+export function parcelSizeForWeightBand(band) {
+  const kg = WEIGHT_BAND_KG[band];
+  return kg <= 5 ? 'small' : kg <= 20 ? 'medium' : 'large';
+}
+
+/** Driver notes: one free-text note per booking. */
+export const DRIVER_NOTES_MAX = 500;
+export const driverNotesSchema = z.string().trim().max(DRIVER_NOTES_MAX);
+
 export const pricingQuoteRequestSchema = z.object({
   pickup: coordinatesSchema,
   dropoff: coordinatesSchema,

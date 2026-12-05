@@ -150,3 +150,18 @@ test('booking history query defaults and tab mapping', async () => {
   const all = Object.values(BOOKING_STATUSES_BY_TAB).flat().sort();
   assert.deepEqual(all, ['assigned', 'cancelled', 'completed', 'in_transit', 'pending', 'picked_up', 'timed_out']);
 });
+
+test('item details: bands, defaults and derived weight/size', async () => {
+  const { itemDetailsSchema, WEIGHT_BAND_KG, parcelSizeForWeightBand, weightBandSchema, driverNotesSchema } =
+    await import('../src/index.js');
+  const item = itemDetailsSchema.parse({ goods_type: 'documents', value_band: 'lt_1k', weight_band: 'lt_1kg' });
+  assert.equal(item.upright, false);
+  assert.equal(item.fragile, false);
+  assert.equal(itemDetailsSchema.safeParse({ goods_type: 'gold', value_band: 'lt_1k', weight_band: 'lt_1kg' }).success, false);
+  for (const band of weightBandSchema.options) assert.ok(WEIGHT_BAND_KG[band] > 0, band);
+  assert.equal(parcelSizeForWeightBand('1_5kg'), 'small');
+  assert.equal(parcelSizeForWeightBand('10_20kg'), 'medium');
+  assert.equal(parcelSizeForWeightBand('20_50kg'), 'large');
+  assert.equal(driverNotesSchema.safeParse('x'.repeat(500)).success, true);
+  assert.equal(driverNotesSchema.safeParse('x'.repeat(501)).success, false);
+});

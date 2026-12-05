@@ -1,4 +1,5 @@
-import type { Coordinates, VehicleType } from '@atarashi/domain';
+import type { Coordinates, ItemDetails, VehicleType } from '@atarashi/domain';
+import { WEIGHT_BAND_KG, parcelSizeForWeightBand } from '@atarashi/domain';
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
 import { supabase } from '@/lib/supabase';
@@ -74,6 +75,13 @@ import { WalletTab } from '@/components/wallet-tab';
 import { StopDetailsCard, isStopPhoneValid, type StopDetails } from '@/components/stop-details-card';
 import { SavedPlacesTab } from '@/components/saved-places-tab';
 import { OrderHistoryTab } from '@/components/order-history-tab';
+import {
+  DEFAULT_ITEM_DETAILS,
+  GOODS_TYPE_LABEL,
+  ItemDetailsCard,
+  VALUE_BAND_LABEL,
+  WEIGHT_BAND_LABEL,
+} from '@/components/item-details-card';
 import { takeReorderDraft } from '@/lib/reorder';
 import { ReviewBookingSheet } from '@/components/review-booking-sheet';
 import { useSavedAddresses } from '@/hooks/use-saved-addresses';
@@ -243,6 +251,7 @@ export default function CustomerHomeScreen() {
   const receiverPhone = dropDetails.phone;
   const receiverFloor = dropDetails.unit;
   const [specialNote, setSpecialNote] = useState('');
+  const [itemDetails, setItemDetails] = useState<ItemDetails>(DEFAULT_ITEM_DETAILS);
   const [showReview, setShowReview] = useState(false);
   const [resumeReviewAfterSignIn, setResumeReviewAfterSignIn] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('online');
@@ -463,6 +472,16 @@ export default function CustomerHomeScreen() {
   // Total trip fare
   const finalTotalPaise = baseFarePaise + helperFeePaise + insuranceFeePaise;
 
+  // A smaller vehicle can't take a heavier weight band: fall back to the heaviest band it carries.
+  useEffect(() => {
+    if (WEIGHT_BAND_KG[itemDetails.weight_band] > currentVehicleConfig.maxWeightKg) {
+      const fitting = (Object.keys(WEIGHT_BAND_KG) as ItemDetails['weight_band'][]).filter(
+        (b) => WEIGHT_BAND_KG[b] <= currentVehicleConfig.maxWeightKg
+      );
+      setItemDetails((d) => ({ ...d, weight_band: fitting[fitting.length - 1] ?? 'lt_1kg' }));
+    }
+  }, [currentVehicleConfig.maxWeightKg, itemDetails.weight_band]);
+
   // Address swap handler
   const handleSwapAddresses = () => {
     const tempAddr = pickupAddress;
@@ -554,8 +573,8 @@ export default function CustomerHomeScreen() {
       const res = await api.createBooking({
         customer_id: 'cust_blr_01',
         vehicle_type: selectedVehicle,
-        parcel_size: 'small',
-        weight_kg: 2.5,
+        parcel_size: parcelSizeForWeightBand(itemDetails.weight_band),
+        weight_kg: WEIGHT_BAND_KG[itemDetails.weight_band],
         pickup_address: pickupAddress,
         pickup_coordinates: pickupCoords,
         dropoff_address: dropoffAddress,
@@ -1215,6 +1234,12 @@ export default function CustomerHomeScreen() {
         savedAddresses={savedAddressBook.addresses}
         onApplySaved={(saved) => applySavedAddress('dropoff', saved)}
         onSaveAddress={session ? (label) => saveStopAddress('dropoff', label) : undefined}
+      />
+
+      <ItemDetailsCard
+        value={itemDetails}
+        onChange={setItemDetails}
+        maxWeightKg={currentVehicleConfig.maxWeightKg}
       />
 
       <NeomorphCard style={styles.formCard}>
@@ -2184,6 +2209,19 @@ export default function CustomerHomeScreen() {
         rows={[
           { label: 'Vehicle', value: currentVehicleConfig.title },
           { label: 'Distance', value: `${distanceKm} km · ~${travelMins} min` },
+          { label: 'Item', value: GOODS_TYPE_LABEL[itemDetails.goods_type] },
+          { label: 'Value of goods', value: VALUE_BAND_LABEL[itemDetails.value_band] },
+          { label: 'Weight', value: WEIGHT_BAND_LABEL[itemDetails.weight_band] },
+          ...(itemDetails.upright || itemDetails.fragile
+            ? [
+                {
+                  label: 'Handling',
+                  value: [itemDetails.upright && 'Keep upright', itemDetails.fragile && 'Fragile']
+                    .filter(Boolean)
+                    .join(', '),
+                },
+              ]
+            : []),
           ...(specialNote.trim() ? [{ label: 'Note to driver', value: specialNote.trim() }] : []),
           {
             label: 'Payment',

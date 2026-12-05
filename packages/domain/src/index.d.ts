@@ -51,6 +51,28 @@ export interface BookingHistoryQuery {
 }
 export declare const bookingHistoryQuerySchema: z.ZodType<BookingHistoryQuery>;
 
+export type GoodsType =
+  | 'documents' | 'food' | 'clothing' | 'electronics' | 'household' | 'medicines' | 'auto_parts' | 'other';
+export declare const goodsTypeSchema: z.ZodType<GoodsType>;
+export type GoodsValueBand = 'lt_1k' | '1k_5k' | '5k_20k' | '20k_50k' | 'gt_50k';
+export declare const goodsValueBandSchema: z.ZodType<GoodsValueBand>;
+export type WeightBand = 'lt_1kg' | '1_5kg' | '5_10kg' | '10_20kg' | '20_50kg' | '50_100kg' | 'gt_100kg';
+export declare const weightBandSchema: z.ZodType<WeightBand>;
+
+export interface ItemDetails {
+  goods_type: GoodsType;
+  value_band: GoodsValueBand;
+  weight_band: WeightBand;
+  upright: boolean;
+  fragile: boolean;
+}
+export declare const itemDetailsSchema: z.ZodType<ItemDetails>;
+export declare const WEIGHT_BAND_KG: Record<WeightBand, number>;
+export declare function parcelSizeForWeightBand(band: WeightBand): ParcelSize;
+
+export declare const DRIVER_NOTES_MAX: 500;
+export declare const driverNotesSchema: z.ZodType<string>;
+
 export interface PricingQuoteRequest {
   pickup: Coordinates;
   dropoff: Coordinates;
