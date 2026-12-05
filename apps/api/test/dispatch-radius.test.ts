@@ -50,6 +50,7 @@ async function book(app: ReturnType<typeof buildApp>, pickup: typeof DRIVER, veh
       recipient_name: 'Ravi',
       recipient_phone: '+919000000002',
       payment_method: 'cash',
+      prohibited_items_accepted: true,
     },
   });
   assert.equal(res.statusCode, 201);

@@ -14,6 +14,8 @@ const input: CreateBookingInput = {
   recipient_name: 'Ravi',
   recipient_phone: '+919876543211',
   payment_method: 'cash',
+  prohibited_items_accepted: true,
+  prohibited_items_policy_version: 'test',
 };
 
 function seed(store: MemoryStore, customerId: string, status: BookingStatus, createdAt: string) {

@@ -137,6 +137,7 @@ test('Gateway API Integration Suite', async (t) => {
         recipient_name: 'Test 2',
         recipient_phone: '+918888888888',
         payment_method: 'wallet',
+        prohibited_items_accepted: true,
       },
     });
     assert.equal(unauthBooking.statusCode, 401);
@@ -175,6 +176,7 @@ test('Gateway API Integration Suite', async (t) => {
         recipient_name: 'Ananya Roy',
         recipient_phone: '+919876543211',
         payment_method: 'wallet',
+        prohibited_items_accepted: true,
       },
     });
 

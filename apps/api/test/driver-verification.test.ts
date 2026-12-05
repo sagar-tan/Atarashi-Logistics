@@ -39,6 +39,7 @@ async function createBooking(app: ReturnType<typeof buildApp>) {
       recipient_name: 'Ravi',
       recipient_phone: '+919000000002',
       payment_method: 'cash',
+      prohibited_items_accepted: true,
     },
   });
   assert.equal(res.statusCode, 201);

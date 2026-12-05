@@ -42,6 +42,7 @@ async function inTransit() {
       recipient_name: 'Ravi',
       recipient_phone: '+919000000002',
       payment_method: 'cash',
+      prohibited_items_accepted: true,
     },
   });
   const booking = created.json();

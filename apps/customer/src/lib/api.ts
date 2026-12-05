@@ -3,7 +3,14 @@
  * Type-safe API client for Atarashi Logistics Backend on Render.
  */
 
-import type { BookingHistoryTab, Coordinates, VehicleType, BookingStatus } from '@atarashi/domain';
+import type {
+  BookingHistoryTab,
+  BookingStatus,
+  Coordinates,
+  CreateBookingInput,
+  ItemDetails,
+  VehicleType,
+} from '@atarashi/domain';
 import { supabase } from './supabase';
 
 const BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL ?? 'https://atarashi-logistics-api.onrender.com';
@@ -15,21 +22,8 @@ export interface PricingQuoteResult {
   vehicle_type: VehicleType;
 }
 
-export interface CreateBookingParams {
-  customer_id: string;
-  vehicle_type: VehicleType;
-  parcel_size: 'small' | 'medium' | 'large' | 'extra_large';
-  weight_kg: number;
-  pickup_address: string;
-  pickup_coordinates: Coordinates;
-  dropoff_address: string;
-  dropoff_coordinates: Coordinates;
-  recipient_name: string;
-  recipient_phone: string;
-  delivery_notes?: string;
-  payment_method: 'cash' | 'online' | 'wallet';
-  fare_paise: number;
-}
+/** The POST /v1/bookings body: exactly the domain createBookingSchema input. */
+export type CreateBookingParams = CreateBookingInput;
 
 export interface BookingResponse {
   id: string;
@@ -50,13 +44,15 @@ export interface CustomerBooking {
   id: string;
   status: BookingStatus;
   vehicle_type: VehicleType;
-  pickup: { coordinates: Coordinates; address: string };
-  dropoff: { coordinates: Coordinates; address: string };
+  pickup: { coordinates: Coordinates; address: string; unit?: string };
+  dropoff: { coordinates: Coordinates; address: string; unit?: string };
   sender_name: string;
   sender_phone: string;
   recipient_name: string;
   recipient_phone: string;
   payment_method: 'cash' | 'online' | 'wallet';
+  driver_notes?: string;
+  item?: ItemDetails;
   distance_km: number;
   duration_mins: number;
   fare_paise: number;
@@ -156,15 +152,15 @@ export const api = {
       console.warn('[API] Booking creation error, falling back to client simulation:', err);
       return {
         id: `AT-${Math.floor(10000 + Math.random() * 90000)}`,
-        customer_id: params.customer_id,
+        customer_id: '',
         driver_id: null,
         status: 'pending',
         vehicle_type: params.vehicle_type,
-        pickup_address: params.pickup_address,
-        dropoff_address: params.dropoff_address,
+        pickup_address: params.pickup.address,
+        dropoff_address: params.dropoff.address,
         pickup_otp: String(Math.floor(1000 + Math.random() * 9000)),
         delivery_pin: String(Math.floor(1000 + Math.random() * 9000)),
-        fare_paise: params.fare_paise,
+        fare_paise: 0,
         created_at: new Date().toISOString(),
       };
     }

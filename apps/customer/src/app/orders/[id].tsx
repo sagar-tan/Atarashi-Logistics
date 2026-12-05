@@ -9,6 +9,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { GOODS_TYPE_LABEL, VALUE_BAND_LABEL, WEIGHT_BAND_LABEL } from '@/components/item-details-card';
 import { NeomorphCard } from '@/components/ui/neomorph-card';
 import { PillButton } from '@/components/ui/pill-button';
 import { api, type CustomerBooking } from '@/lib/api';
@@ -125,7 +126,10 @@ export default function OrderDetailScreen() {
               </View>
               <View style={styles.stopCopy}>
                 <Text style={styles.stopLabel}>PICKUP</Text>
-                <Text style={styles.stopAddress}>{order.pickup.address}</Text>
+                <Text style={styles.stopAddress}>
+                  {order.pickup.unit ? `${order.pickup.unit}, ` : ''}
+                  {order.pickup.address}
+                </Text>
                 <Text style={styles.stopContact}>
                   {order.sender_name} · {order.sender_phone}
                 </Text>
@@ -137,7 +141,10 @@ export default function OrderDetailScreen() {
               </View>
               <View style={styles.stopCopy}>
                 <Text style={styles.stopLabel}>DROP</Text>
-                <Text style={styles.stopAddress}>{order.dropoff.address}</Text>
+                <Text style={styles.stopAddress}>
+                  {order.dropoff.unit ? `${order.dropoff.unit}, ` : ''}
+                  {order.dropoff.address}
+                </Text>
                 <Text style={styles.stopContact}>
                   {order.recipient_name} · {order.recipient_phone}
                 </Text>
@@ -149,6 +156,22 @@ export default function OrderDetailScreen() {
             <Row label="Vehicle" value={VEHICLE_LABEL[order.vehicle_type]} />
             <Row label="Distance" value={`${order.distance_km} km`} />
             <Row label="Payment" value={PAYMENT_LABEL[order.payment_method]} />
+            {order.item ? (
+              <>
+                <Row label="Item" value={GOODS_TYPE_LABEL[order.item.goods_type]} />
+                <Row label="Value of goods" value={VALUE_BAND_LABEL[order.item.value_band]} />
+                <Row label="Weight" value={WEIGHT_BAND_LABEL[order.item.weight_band]} />
+                {order.item.upright || order.item.fragile ? (
+                  <Row
+                    label="Handling"
+                    value={[order.item.upright && 'Keep upright', order.item.fragile && 'Fragile']
+                      .filter(Boolean)
+                      .join(', ')}
+                  />
+                ) : null}
+              </>
+            ) : null}
+            {order.driver_notes ? <Row label="Note to driver" value={order.driver_notes} /> : null}
             <View style={styles.totalRow}>
               <Text style={styles.totalLabel}>
                 {order.status === 'completed' ? 'Fare' : 'Estimated fare'}
@@ -211,9 +234,9 @@ const styles = StyleSheet.create({
   stopLabel: { fontSize: 10, fontWeight: '800', color: colors.textSecondary, letterSpacing: 1 },
   stopAddress: { fontSize: 14, fontWeight: '600', color: colors.textPrimary, marginTop: 2 },
   stopContact: { fontSize: 12, color: colors.textSecondary, marginTop: 2 },
-  row: { flexDirection: 'row', justifyContent: 'space-between' },
+  row: { flexDirection: 'row', justifyContent: 'space-between', gap: 12 },
   rowLabel: { fontSize: 13, color: colors.textSecondary },
-  rowValue: { fontSize: 13, fontWeight: '700', color: colors.textPrimary },
+  rowValue: { flexShrink: 1, fontSize: 13, fontWeight: '700', color: colors.textPrimary, textAlign: 'right' },
   totalRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',

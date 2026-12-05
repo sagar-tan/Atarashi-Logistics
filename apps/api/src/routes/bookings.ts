@@ -44,6 +44,11 @@ export async function bookingRoutes(app: FastifyInstance) {
         duration_mins,
         fare_paise
       );
+      // Audit the prohibited-items confirmation (createBookingSchema requires it). Phase 0 writes this to
+      // public.booking_events in the same transaction as the booking insert.
+      store.recordBookingEvent(booking.id, user.id, 'prohibited_items_accepted', {
+        policy_version: bookingData.prohibited_items_policy_version,
+      });
 
       return reply.status(201).send(booking);
     }
@@ -61,7 +66,7 @@ export async function bookingRoutes(app: FastifyInstance) {
       return reply.status(400).send({ error: 'Invalid query', details: parsed.error.issues });
     }
     const { tab, limit, before } = parsed.data;
-    const bookings = store.listCustomerBookings(user.id, BOOKING_STATUSES_BY_TAB[tab], limit, before);
+    const bookings = store.listBookingsForCustomer(user.id, BOOKING_STATUSES_BY_TAB[tab], limit, before);
     const next_before = bookings.length === limit ? bookings[bookings.length - 1].created_at : null;
     return reply.status(200).send({ tab, bookings, next_before });
   });

@@ -12,24 +12,6 @@ export const healthResponseSchema = z.object({
   service: z.literal('atarashi-api'),
 });
 
-export const createBookingSchema = z.object({
-  pickup: z.object({
-    coordinates: coordinatesSchema,
-    address: z.string().min(1),
-  }),
-  dropoff: z.object({
-    coordinates: coordinatesSchema,
-    address: z.string().min(1),
-  }),
-  vehicle_type: vehicleTypeSchema,
-  parcel_size: parcelSizeSchema,
-  sender_name: z.string().min(1),
-  sender_phone: z.string().min(1),
-  recipient_name: z.string().min(1),
-  recipient_phone: z.string().min(1),
-  payment_method: z.enum(['cash', 'online', 'wallet']),
-});
-
 /** Order history tabs. ongoing = pending..in_transit; cancelled includes timed_out. */
 export const bookingHistoryTabSchema = z.enum(['ongoing', 'completed', 'cancelled']);
 
@@ -76,6 +58,37 @@ export function parcelSizeForWeightBand(band) {
 /** Driver notes: one free-text note per booking. */
 export const DRIVER_NOTES_MAX = 500;
 export const driverNotesSchema = z.string().trim().max(DRIVER_NOTES_MAX);
+
+/** Version of the prohibited-items list the customer confirmed. Bump when the list changes. */
+export const PROHIBITED_ITEMS_POLICY_VERSION = '2026-12-05';
+
+const unitSchema = z.string().trim().max(120).optional();
+
+export const createBookingSchema = z.object({
+  pickup: z.object({
+    coordinates: coordinatesSchema,
+    address: z.string().min(1),
+    /** Floor / flat / building / landmark. */
+    unit: unitSchema,
+  }),
+  dropoff: z.object({
+    coordinates: coordinatesSchema,
+    address: z.string().min(1),
+    unit: unitSchema,
+  }),
+  vehicle_type: vehicleTypeSchema,
+  parcel_size: parcelSizeSchema,
+  sender_name: z.string().min(1),
+  sender_phone: z.string().min(1),
+  recipient_name: z.string().min(1),
+  recipient_phone: z.string().min(1),
+  payment_method: z.enum(['cash', 'online', 'wallet']),
+  driver_notes: driverNotesSchema.optional(),
+  item: itemDetailsSchema.optional(),
+  /** The customer confirmed the parcel holds no prohibited items. Recorded as a booking_events row. */
+  prohibited_items_accepted: z.literal(true),
+  prohibited_items_policy_version: z.string().min(1).max(32).default(PROHIBITED_ITEMS_POLICY_VERSION),
+});
 
 export const pricingQuoteRequestSchema = z.object({
   pickup: coordinatesSchema,

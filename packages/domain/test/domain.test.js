@@ -65,9 +65,31 @@ test('createBookingSchema validates booking creation payload', () => {
     recipient_name: 'Priya Sharma',
     recipient_phone: '+919876543211',
     payment_method: 'online',
+    prohibited_items_accepted: true,
+    prohibited_items_policy_version: '2026-12-05',
   };
 
   assert.deepEqual(createBookingSchema.parse(valid), valid);
+
+  // The prohibited-items confirmation is required and must be true; the version defaults.
+  const { prohibited_items_accepted: _a, ...withoutAcceptance } = valid;
+  assert.throws(() => createBookingSchema.parse(withoutAcceptance));
+  assert.throws(() => createBookingSchema.parse({ ...valid, prohibited_items_accepted: false }));
+  const { prohibited_items_policy_version: _v, ...withoutVersion } = valid;
+  assert.equal(createBookingSchema.parse(withoutVersion).prohibited_items_policy_version, '2026-12-05');
+
+  // Optional details: units (<=120), driver notes (<=500, trimmed), item details
+  const detailed = createBookingSchema.parse({
+    ...valid,
+    pickup: { ...valid.pickup, unit: 'Flat 402' },
+    driver_notes: ' ring twice ',
+    item: { goods_type: 'food', value_band: 'lt_1k', weight_band: '1_5kg', upright: true },
+  });
+  assert.equal(detailed.pickup.unit, 'Flat 402');
+  assert.equal(detailed.driver_notes, 'ring twice');
+  assert.equal(detailed.item.fragile, false);
+  assert.throws(() => createBookingSchema.parse({ ...valid, dropoff: { ...valid.dropoff, unit: 'x'.repeat(121) } }));
+  assert.throws(() => createBookingSchema.parse({ ...valid, driver_notes: 'x'.repeat(501) }));
 
   // Missing pickup address
   assert.throws(() => createBookingSchema.parse({ ...valid, pickup: { coordinates: valid.pickup.coordinates, address: '' } }));

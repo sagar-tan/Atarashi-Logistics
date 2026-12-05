@@ -1582,3 +1582,17 @@ Change log for Atarashi Logistics. Every step gets an entry: timestamp (IST), re
   - Domain: history query schema, item-detail band schemas, `WEIGHT_BAND_KG`, `parcelSizeForWeightBand`, `driverNotesSchema` (js + d.ts in sync).
 - **Not done / waiting:** `createBookingSchema`, the `bookings` columns and the server-side `booking_events` row for the prohibited-items acceptance wait on the shared Phase 0 booking shape. Not tested on the Pixel_9 emulator: it would not start (not enough free memory).
 
+### 2026-12-05 23:07 — <task-notification> <task-id>bjk22sd3m</task-id> <tool-use-id>toolu_01R6qJZJH9d9qerxgzXxtyCt</tool-use-id> <output-file> …
+- **Asked:** <task-notification> <task-id>bjk22sd3m</task-id> <tool-use-id>toolu_01R6qJZJH9d9qerxgzXxtyCt</tool-use-id> <output-file>C:\Users\tw_strat\AppData\Local\Temp\claude\a9e5386dd33a5b9b\0d59a65b-002c-4012-bd55-7521a1dcab7f\tasks\bjk22sd3m.output</output-file> <status>failed</status> <summary>Background c …
+- **Outcome:** I opened draft PR [sagar-tan/Atarashi-Logistics#4](https://github.com/sagar-tan/Atarashi-Logistics/pull/4) with all six Phase 1 features in the customer app. The server doesn't save notes, item details or the prohibited-items confirmation yet, and nothing was tested on the Pixel_9 emulator. **What works now** - **Saved addresses:** a new `saved_addresses` table, readable and editable only by its owner. Each pickup and drop stop has floor/unit, contact name and phone, "Pick from contacts", one-ta …
+
+### 2026-12-05 23:50 IST — Booking shape agreed with Phase 0: notes, item details, prohibited-items record
+- **Request:** finish items 2–4 once the driver-prod-ready session agreed the booking shape (API keeps `sender_*`/`recipient_*`; acceptance required only in the schema, not as a DB column).
+- **Goal:** the server keeps the floor/unit, note to driver, item details and the prohibited-items confirmation.
+- **Changes:**
+  - `createBookingSchema` (domain js + d.ts): optional `pickup.unit`, `dropoff.unit` (120), `driver_notes` (500, trimmed), `item`; required `prohibited_items_accepted: true`; `prohibited_items_policy_version` defaulting to `PROHIBITED_ITEMS_POLICY_VERSION`.
+  - `supabase/migrations/20261205110000_booking_item_details.sql`: additive `bookings` columns `pickup_unit`, `dropoff_unit`, `driver_notes`, `goods_type`, `goods_value_band`, `weight_band`, `handle_upright`, `handle_fragile`. Not applied.
+  - API create: derives `parcel_size` and `weight_kg` from the weight band, records a `prohibited_items_accepted` event (actor, policy version). Store method renamed to `listBookingsForCustomer` as agreed. New `booking-create-details.test.ts`; existing booking tests send the confirmation.
+  - Customer: `createBooking` now sends the exact schema shape (it did not match before); order detail and Place order again carry units, notes and item details.
+- **Not done:** the Supabase store write (Phase 0 maps these fields to the new columns and `booking_events`). Not tested on the emulator.
+

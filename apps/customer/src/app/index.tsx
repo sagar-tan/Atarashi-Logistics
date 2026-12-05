@@ -1,5 +1,5 @@
 import type { Coordinates, ItemDetails, VehicleType } from '@atarashi/domain';
-import { WEIGHT_BAND_KG, parcelSizeForWeightBand } from '@atarashi/domain';
+import { PROHIBITED_ITEMS_POLICY_VERSION, WEIGHT_BAND_KG, parcelSizeForWeightBand } from '@atarashi/domain';
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
 import { supabase } from '@/lib/supabase';
@@ -344,8 +344,10 @@ export default function CustomerHomeScreen() {
       setPickupCoords(order.pickup.coordinates);
       setDropoffAddress(order.dropoff.address);
       setDropoffCoords(order.dropoff.coordinates);
-      setPickupDetails({ name: order.sender_name, phone: order.sender_phone, unit: '' });
-      setDropDetails({ name: order.recipient_name, phone: order.recipient_phone, unit: '' });
+      setPickupDetails({ name: order.sender_name, phone: order.sender_phone, unit: order.pickup.unit ?? '' });
+      setDropDetails({ name: order.recipient_name, phone: order.recipient_phone, unit: order.dropoff.unit ?? '' });
+      if (order.item) setItemDetails(order.item);
+      setSpecialNote(order.driver_notes ?? '');
       setSelectedVehicle(order.vehicle_type);
       setServiceMode(order.vehicle_type === 'car' || order.vehicle_type === 'pickup' ? 'freight' : 'parcel');
       setPaymentMethod(order.payment_method === 'cash' ? 'cod' : order.payment_method);
@@ -578,19 +580,20 @@ export default function CustomerHomeScreen() {
     setCustomerState('finding_driver');
     try {
       const res = await api.createBooking({
-        customer_id: 'cust_blr_01',
+        pickup: { address: pickupAddress, coordinates: pickupCoords, unit: pickupDetails.unit.trim() || undefined },
+        dropoff: { address: dropoffAddress, coordinates: dropoffCoords, unit: dropDetails.unit.trim() || undefined },
         vehicle_type: selectedVehicle,
         parcel_size: parcelSizeForWeightBand(itemDetails.weight_band),
-        weight_kg: WEIGHT_BAND_KG[itemDetails.weight_band],
-        pickup_address: pickupAddress,
-        pickup_coordinates: pickupCoords,
-        dropoff_address: dropoffAddress,
-        dropoff_coordinates: dropoffCoords,
-        recipient_name: receiverName,
-        recipient_phone: receiverPhone,
-        delivery_notes: specialNote,
+        sender_name: pickupDetails.name.trim(),
+        sender_phone: normalizeIndianPhone(pickupDetails.phone) ?? pickupDetails.phone,
+        recipient_name: dropDetails.name.trim(),
+        recipient_phone: normalizeIndianPhone(dropDetails.phone) ?? dropDetails.phone,
         payment_method: paymentMethod === 'cod' ? 'cash' : paymentMethod,
-        fare_paise: finalTotalPaise,
+        driver_notes: specialNote.trim() || undefined,
+        item: itemDetails,
+        // Only reachable after the review sheet's checkbox is ticked.
+        prohibited_items_accepted: true,
+        prohibited_items_policy_version: PROHIBITED_ITEMS_POLICY_VERSION,
       });
       if (res.id) setActiveBookingId(res.id);
       if (res.pickup_otp) setActiveOtp(res.pickup_otp);

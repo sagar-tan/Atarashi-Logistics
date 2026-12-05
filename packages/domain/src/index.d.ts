@@ -21,24 +21,6 @@ export interface HealthResponse {
 }
 export declare const healthResponseSchema: z.ZodType<HealthResponse>;
 
-export interface CreateBookingInput {
-  pickup: {
-    coordinates: Coordinates;
-    address: string;
-  };
-  dropoff: {
-    coordinates: Coordinates;
-    address: string;
-  };
-  vehicle_type: VehicleType;
-  parcel_size: ParcelSize;
-  sender_name: string;
-  sender_phone: string;
-  recipient_name: string;
-  recipient_phone: string;
-  payment_method: 'cash' | 'online' | 'wallet';
-}
-export declare const createBookingSchema: z.ZodType<CreateBookingInput>;
 
 export type BookingHistoryTab = 'ongoing' | 'completed' | 'cancelled';
 export declare const bookingHistoryTabSchema: z.ZodType<BookingHistoryTab>;
@@ -72,6 +54,33 @@ export declare function parcelSizeForWeightBand(band: WeightBand): ParcelSize;
 
 export declare const DRIVER_NOTES_MAX: 500;
 export declare const driverNotesSchema: z.ZodType<string>;
+
+export declare const PROHIBITED_ITEMS_POLICY_VERSION: string;
+
+export interface CreateBookingInput {
+  pickup: {
+    coordinates: Coordinates;
+    address: string;
+    unit?: string;
+  };
+  dropoff: {
+    coordinates: Coordinates;
+    address: string;
+    unit?: string;
+  };
+  vehicle_type: VehicleType;
+  parcel_size: ParcelSize;
+  sender_name: string;
+  sender_phone: string;
+  recipient_name: string;
+  recipient_phone: string;
+  payment_method: 'cash' | 'online' | 'wallet';
+  driver_notes?: string;
+  item?: ItemDetails;
+  prohibited_items_accepted: true;
+  prohibited_items_policy_version: string;
+}
+export declare const createBookingSchema: z.ZodType<CreateBookingInput>;
 
 export interface PricingQuoteRequest {
   pickup: Coordinates;
