@@ -328,6 +328,13 @@ export default function CustomerHomeScreen() {
     }
   }, [resumeReviewAfterSignIn, session, onboardingStatus]);
 
+  // Sign-in closed without signing in: forget the pending review so a later sign-in elsewhere doesn't jump into it.
+  useFocusEffect(
+    useCallback(() => {
+      if (!session) setResumeReviewAfterSignIn(false);
+    }, [session])
+  );
+
   // "Place order again" from an order's detail page: prefill route, contacts and vehicle, then show vehicles.
   useFocusEffect(
     useCallback(() => {

@@ -3,9 +3,9 @@
  * "Pick from contacts" for the stop editor: opens the system contact picker and returns one
  * Indian mobile number. Reading a picked contact's numbers needs READ_CONTACTS on Android, so the
  * permission is asked only here, when the customer taps the button. Nothing is uploaded or stored.
+ * expo-contacts is loaded lazily: on a native build made before it was added, only this button fails.
  */
 
-import { Contact, requestPermissionsAsync } from 'expo-contacts';
 import { Alert } from 'react-native';
 import { normalizeIndianPhone } from './saved-addresses';
 
@@ -29,12 +29,18 @@ function choosePhone(name: string, phones: string[]): Promise<string | null> {
 
 /** Returns null when the customer cancels. Throws with a readable message on failure. */
 export async function pickContactPhone(): Promise<PickedContact | null> {
-  const permission = await requestPermissionsAsync();
+  let Contacts: typeof import('expo-contacts');
+  try {
+    Contacts = await import('expo-contacts');
+  } catch {
+    throw new Error('Picking from contacts needs the latest app version. Type the number in for now.');
+  }
+  const permission = await Contacts.requestPermissionsAsync();
   if (permission.status !== 'granted') {
     throw new Error('Allow contacts access in Settings to pick a number, or type it in.');
   }
 
-  const contact = await Contact.presentPicker();
+  const contact = await Contacts.Contact.presentPicker();
   if (!contact) return null;
 
   const [name, phones] = await Promise.all([contact.getFullName(), contact.getPhones()]);
