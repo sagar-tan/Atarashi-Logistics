@@ -1541,3 +1541,13 @@ Change log for Atarashi Logistics. Every step gets an entry: timestamp (IST), re
 - **Asked:** <artifact-view-context artifact="b1cce7c8-067b-4860-b3fb-94c9d4dd3432"> {"context":{"mode":"edit","tab":"40d5afed-1fa0","selected":["mx2kbfmnasa.52"],"dirty":false,"node":"e7c58470-b668","rev":17}} (The JSON line above is this viewer's live state in the artifact, as published by the artifact page's …
 - **Outcome:** ## The 6-digit vs 4-digit OTP Nothing in the code limits the OTP to 6 digits. The only "6" was text on the customer login screen saying "We will send a 6-digit OTP", and it was simply wrong. I changed it to "We will send a one-time verification password (OTP) by SMS" in [auth.tsx](apps/customer/src/app/auth.tsx). That edit is not committed yet. - **Login OTP length:** our code doesn't set it. The MSG91 widget asks for and checks the code, and its length comes from your MSG91 dashboard settings f …
 
+### 2026-12-05 23:20 IST — OTA updates (expo-updates) for customer and driver apps
+- **Asked:** Set up over-the-air updates in `apps/customer` and `apps/driver` so JS changes no longer need a store build.
+- **Goal:** Release binaries check Expo's update server on launch; channels per build profile; runtime version that blocks OTA to binaries with different native code.
+- **Changes:**
+  - `npx expo install expo-updates` in both apps (~58.0.23); lockfile updated.
+  - `eas init` (user-approved): EAS projects `@sagar.tanwar/atarashi-customer` (68baa8bf-…) and `@sagar.tanwar/atarashi-driver` (d9937164-…); `extra.eas.projectId` and `owner` in each `app.json`.
+  - `app.json` (both): `updates.url`, `enabled`, `checkAutomatically: ON_LOAD`, `fallbackToCacheTimeout: 0`, default `expo-channel-name: production` header for locally built release binaries; `runtimeVersion.policy: fingerprint`.
+  - `eas.json` (both): development / preview / production profiles on channels of the same name.
+  - Native manifest values come from the expo-updates config plugin at prebuild; `android/` untouched.
+- **Not verified:** no device check yet (local release build ran out of RAM; user deferred phone testing). No `eas update` published. Manual test plan is in the PR.
