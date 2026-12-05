@@ -11,6 +11,7 @@ import { userRoutes } from './routes/user.js';
 import { msg91Routes } from './routes/msg91.js';
 import { driverVerificationRoutes } from './routes/driver-verification.js';
 import { adminRoutes } from './routes/admin.js';
+import { legalRoutes } from './routes/legal.js';
 import { MemoryStore, defaultStore } from './store/memory-store.js';
 import {
   MemoryDocumentStorage,
@@ -259,6 +260,7 @@ export function buildApp(opts: AppOptions = {}) {
   app.register(msg91Routes);
   app.register(driverVerificationRoutes);
   app.register(adminRoutes);
+  app.register(legalRoutes);
 
   return app;
 }
