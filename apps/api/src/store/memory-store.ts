@@ -146,6 +146,20 @@ export class MemoryStore {
     return Array.from(this.bookings.values());
   }
 
+  /** The customer's own bookings with one of the given statuses, newest first. */
+  public listCustomerBookings(
+    customerId: string,
+    statuses: readonly BookingStatus[],
+    limit: number,
+    before?: string
+  ): BookingRecord[] {
+    return this.listBookings()
+      .filter((b) => b.customer_id === customerId && statuses.includes(b.status))
+      .filter((b) => !before || b.created_at < before)
+      .sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0))
+      .slice(0, limit);
+  }
+
   public listPendingBookings(): BookingRecord[] {
     return this.listBookings().filter((b) => b.status === 'pending');
   }

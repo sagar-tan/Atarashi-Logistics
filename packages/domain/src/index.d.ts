@@ -40,6 +40,17 @@ export interface CreateBookingInput {
 }
 export declare const createBookingSchema: z.ZodType<CreateBookingInput>;
 
+export type BookingHistoryTab = 'ongoing' | 'completed' | 'cancelled';
+export declare const bookingHistoryTabSchema: z.ZodType<BookingHistoryTab>;
+export declare const BOOKING_STATUSES_BY_TAB: Record<BookingHistoryTab, BookingStatus[]>;
+
+export interface BookingHistoryQuery {
+  tab: BookingHistoryTab;
+  limit: number;
+  before?: string;
+}
+export declare const bookingHistoryQuerySchema: z.ZodType<BookingHistoryQuery>;
+
 export interface PricingQuoteRequest {
   pickup: Coordinates;
   dropoff: Coordinates;

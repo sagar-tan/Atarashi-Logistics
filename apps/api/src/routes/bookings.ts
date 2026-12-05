@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
-import { createBookingSchema } from '@atarashi/domain';
+import { BOOKING_STATUSES_BY_TAB, bookingHistoryQuerySchema, createBookingSchema } from '@atarashi/domain';
 import { calculateHaversineDistanceKm, estimateDurationMins } from '../lib/geo.js';
 import { calculateFarePaise } from '../lib/pricing.js';
 import { defaultStore, withoutHandoverCodes } from '../store/memory-store.js';
@@ -48,6 +48,23 @@ export async function bookingRoutes(app: FastifyInstance) {
       return reply.status(201).send(booking);
     }
   );
+
+  // GET /v1/bookings?tab=ongoing|completed|cancelled&limit=20&before=<created_at>
+  // Order history: only the caller's own bookings as customer, newest first.
+  app.get('/v1/bookings', async (request, reply) => {
+    const user = request.user;
+    if (!user) {
+      return reply.status(401).send({ error: 'Unauthorized', message: 'Bearer token required' });
+    }
+    const parsed = bookingHistoryQuerySchema.safeParse(request.query);
+    if (!parsed.success) {
+      return reply.status(400).send({ error: 'Invalid query', details: parsed.error.issues });
+    }
+    const { tab, limit, before } = parsed.data;
+    const bookings = store.listCustomerBookings(user.id, BOOKING_STATUSES_BY_TAB[tab], limit, before);
+    const next_before = bookings.length === limit ? bookings[bookings.length - 1].created_at : null;
+    return reply.status(200).send({ tab, bookings, next_before });
+  });
 
   // GET /v1/bookings/:id  (owner customer sees the OTP/PIN; the assigned driver does not)
   app.get<{ Params: BookingParams }>(

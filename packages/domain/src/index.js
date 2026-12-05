@@ -30,6 +30,22 @@ export const createBookingSchema = z.object({
   payment_method: z.enum(['cash', 'online', 'wallet']),
 });
 
+/** Order history tabs. ongoing = pending..in_transit; cancelled includes timed_out. */
+export const bookingHistoryTabSchema = z.enum(['ongoing', 'completed', 'cancelled']);
+
+export const BOOKING_STATUSES_BY_TAB = {
+  ongoing: ['pending', 'assigned', 'picked_up', 'in_transit'],
+  completed: ['completed'],
+  cancelled: ['cancelled', 'timed_out'],
+};
+
+export const bookingHistoryQuerySchema = z.object({
+  tab: bookingHistoryTabSchema.default('ongoing'),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+  /** created_at of the last booking on the previous page; returns older bookings. */
+  before: z.string().datetime().optional(),
+});
+
 export const pricingQuoteRequestSchema = z.object({
   pickup: coordinatesSchema,
   dropoff: coordinatesSchema,

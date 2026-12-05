@@ -137,3 +137,16 @@ test('transitionBookingSchema validates booking lifecycle transitions', () => {
   // Invalid status
   assert.throws(() => transitionBookingSchema.parse({ status: 'delivered' }));
 });
+
+test('booking history query defaults and tab mapping', async () => {
+  const { bookingHistoryQuerySchema, BOOKING_STATUSES_BY_TAB } = await import('../src/index.js');
+  const q = bookingHistoryQuerySchema.parse({});
+  assert.equal(q.tab, 'ongoing');
+  assert.equal(q.limit, 20);
+  assert.equal(bookingHistoryQuerySchema.parse({ limit: '5' }).limit, 5);
+  assert.equal(bookingHistoryQuerySchema.safeParse({ tab: 'all' }).success, false);
+  assert.equal(bookingHistoryQuerySchema.safeParse({ limit: 51 }).success, false);
+  assert.deepEqual(BOOKING_STATUSES_BY_TAB.cancelled, ['cancelled', 'timed_out']);
+  const all = Object.values(BOOKING_STATUSES_BY_TAB).flat().sort();
+  assert.deepEqual(all, ['assigned', 'cancelled', 'completed', 'in_transit', 'pending', 'picked_up', 'timed_out']);
+});

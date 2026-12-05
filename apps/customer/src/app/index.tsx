@@ -1,6 +1,6 @@
 import type { Coordinates, VehicleType } from '@atarashi/domain';
 import { Image } from 'expo-image';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/context/AuthContext';
 import {
@@ -19,7 +19,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Clock,
   Compass,
   CreditCard,
   Crosshair,
@@ -43,7 +42,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react-native';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Animated,
@@ -74,6 +73,8 @@ import { TactileMap } from '@/components/ui/tactile-map';
 import { WalletTab } from '@/components/wallet-tab';
 import { StopDetailsCard, isStopPhoneValid, type StopDetails } from '@/components/stop-details-card';
 import { SavedPlacesTab } from '@/components/saved-places-tab';
+import { OrderHistoryTab } from '@/components/order-history-tab';
+import { takeReorderDraft } from '@/lib/reorder';
 import { ReviewBookingSheet } from '@/components/review-booking-sheet';
 import { useSavedAddresses } from '@/hooks/use-saved-addresses';
 import { openSignIn } from '@/lib/post-auth';
@@ -317,6 +318,26 @@ export default function CustomerHomeScreen() {
       setShowReview(true);
     }
   }, [resumeReviewAfterSignIn, session, onboardingStatus]);
+
+  // "Place order again" from an order's detail page: prefill route, contacts and vehicle, then show vehicles.
+  useFocusEffect(
+    useCallback(() => {
+      const order = takeReorderDraft();
+      if (!order) return;
+      setPickupAddress(order.pickup.address);
+      setPickupCoords(order.pickup.coordinates);
+      setDropoffAddress(order.dropoff.address);
+      setDropoffCoords(order.dropoff.coordinates);
+      setPickupDetails({ name: order.sender_name, phone: order.sender_phone, unit: '' });
+      setDropDetails({ name: order.recipient_name, phone: order.recipient_phone, unit: '' });
+      setSelectedVehicle(order.vehicle_type);
+      setServiceMode(order.vehicle_type === 'car' || order.vehicle_type === 'pickup' ? 'freight' : 'parcel');
+      setPaymentMethod(order.payment_method === 'cash' ? 'cod' : order.payment_method);
+      setNavTab('dispatch');
+      setCustomerState('explore_quote');
+      setDispatchStep('vehicles');
+    }, [])
+  );
 
   const applySavedAddress = (target: 'pickup' | 'dropoff', saved: SavedAddress) => {
     const coords = { latitude: saved.latitude, longitude: saved.longitude };
@@ -1148,149 +1169,7 @@ export default function CustomerHomeScreen() {
       return renderActiveTracking();
     }
 
-    return (
-      <View style={styles.tabContentContainer}>
-        <View style={styles.sectionHeaderRow}>
-          <Text style={styles.sectionTitle}>Shipments & Activity</Text>
-          <Text style={styles.sectionSubtitle}>Real-time delivery history</Text>
-        </View>
-
-        {/* Live Tracking Cockpit Simulator Trigger Card */}
-        <NeomorphCard style={styles.activityHeroCard}>
-          <View style={styles.activityHeroRow}>
-            <View style={styles.activityIconBox}>
-              <Clock size={20} color={colors.dark} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.activityHeroTitle}>Live Delivery Cockpit</Text>
-              <Text style={styles.activityHeroSubtitle}>
-                Inspect active courier telemetry, pickup OTP & real-time progress.
-              </Text>
-            </View>
-          </View>
-          <View style={styles.activityHeroActions}>
-            <PillButton
-              title="Launch Live Tracking Cockpit"
-              variant="dark"
-              size="sm"
-              icon={<ArrowRight size={15} color={colors.onDark} />}
-              onPress={() => {
-                setCustomerState('active_tracking');
-                setNavTab('activity');
-              }}
-            />
-          </View>
-        </NeomorphCard>
-
-        {/* Completed Deliveries Header */}
-        <View style={[styles.sectionHeaderRow, { marginTop: spacing.lg }]}>
-          <Text style={styles.sectionTitle}>Completed Orders</Text>
-          <Text style={styles.sectionSubtitle}>Recent Deliveries</Text>
-        </View>
-
-        {/* Delivery Item 1 */}
-        <NeomorphCard style={styles.historyCard}>
-          <View style={styles.historyCardHeader}>
-            <View style={styles.historyVehicleBadge}>
-              <Bike size={14} color={colors.dark} />
-              <Text style={styles.historyVehicleText}>Bike Express • #AT-84920</Text>
-            </View>
-            <View style={styles.historyStatusPill}>
-              <Check size={11} color={colors.dark} strokeWidth={3} />
-              <Text style={styles.historyStatusText}>DELIVERED</Text>
-            </View>
-          </View>
-
-          <View style={styles.historyRouteBlock}>
-            <View style={styles.historyRouteRow}>
-              <View style={styles.historyDotPickup} />
-              <Text style={styles.historyAddressText} numberOfLines={1}>
-                Indiranagar 100ft Road, Bengaluru
-              </Text>
-            </View>
-            <View style={styles.historyRouteConnector} />
-            <View style={styles.historyRouteRow}>
-              <View style={styles.historyDotDrop} />
-              <Text style={styles.historyAddressText} numberOfLines={1}>
-                Koramangala 4th Block, Bengaluru
-              </Text>
-            </View>
-          </View>
-
-          <View style={styles.historyFooter}>
-            <View>
-              <Text style={styles.historyFareLabel}>TOTAL PAID</Text>
-              <Text style={styles.historyFareValue}>₹ 200.00</Text>
-            </View>
-            <TouchableOpacity
-              style={styles.invoiceBtn}
-              onPress={() =>
-                Alert.alert(
-                  'Digital Tax Invoice',
-                  'Invoice for #AT-84920 downloaded.\nAmount: ₹ 200.00 (Incl. 18% GST ₹30.51)'
-                )
-              }
-              accessibilityRole="button"
-              accessibilityLabel="Download tax invoice"
-            >
-              <FileText size={13} color={colors.dark} />
-              <Text style={styles.invoiceBtnText}>Tax Invoice</Text>
-            </TouchableOpacity>
-          </View>
-        </NeomorphCard>
-
-        {/* Delivery Item 2 */}
-        <NeomorphCard style={styles.historyCard}>
-          <View style={styles.historyCardHeader}>
-            <View style={styles.historyVehicleBadge}>
-              <Package size={14} color={colors.dark} />
-              <Text style={styles.historyVehicleText}>Auto Freight • #AT-78190</Text>
-            </View>
-            <View style={styles.historyStatusPill}>
-              <Check size={11} color={colors.dark} strokeWidth={3} />
-              <Text style={styles.historyStatusText}>DELIVERED</Text>
-            </View>
-          </View>
-
-          <View style={styles.historyRouteBlock}>
-            <View style={styles.historyRouteRow}>
-              <View style={styles.historyDotPickup} />
-              <Text style={styles.historyAddressText} numberOfLines={1}>
-                HSR Layout Sector 2, Bengaluru
-              </Text>
-            </View>
-            <View style={styles.historyRouteConnector} />
-            <View style={styles.historyRouteRow}>
-              <View style={styles.historyDotDrop} />
-              <Text style={styles.historyAddressText} numberOfLines={1}>
-                Bellandur Outer Ring Road, Bengaluru
-              </Text>
-            </View>
-          </View>
-
-          <View style={styles.historyFooter}>
-            <View>
-              <Text style={styles.historyFareLabel}>TOTAL PAID</Text>
-              <Text style={styles.historyFareValue}>₹ 240.00</Text>
-            </View>
-            <TouchableOpacity
-              style={styles.invoiceBtn}
-              onPress={() =>
-                Alert.alert(
-                  'Digital Tax Invoice',
-                  'Invoice for #AT-78190 downloaded.\nAmount: ₹ 240.00 (Incl. 18% GST ₹36.61)'
-                )
-              }
-              accessibilityRole="button"
-              accessibilityLabel="Download tax invoice"
-            >
-              <FileText size={13} color={colors.dark} />
-              <Text style={styles.invoiceBtnText}>Tax Invoice</Text>
-            </TouchableOpacity>
-          </View>
-        </NeomorphCard>
-      </View>
-    );
+    return <OrderHistoryTab signedIn={Boolean(session)} onSignIn={openSignIn} />;
   };
 
   // ==========================================
