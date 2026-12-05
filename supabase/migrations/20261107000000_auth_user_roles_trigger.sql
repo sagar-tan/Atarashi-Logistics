@@ -24,15 +24,13 @@ begin
     phone = coalesce(excluded.phone, public.profiles.phone),
     updated_at = now();
 
-  -- 2. Determine role from user metadata or default to 'customer'
-  begin
-    default_role := coalesce(
-      (new.raw_user_meta_data->>'role')::public.app_role,
-      'customer'::public.app_role
-    );
-  exception when others then
+  -- 2. Role from user metadata, which the signing-up client controls.
+  -- Only 'customer' or 'driver' may be self-assigned; admin and moderator are granted by the API only.
+  if new.raw_user_meta_data->>'role' = 'driver' then
+    default_role := 'driver'::public.app_role;
+  else
     default_role := 'customer'::public.app_role;
-  end;
+  end if;
 
   -- 3. Populate user_roles table
   insert into public.user_roles (user_id, role)
