@@ -1,0 +1,7 @@
+<en-IN>
+First release of Atarashi.
+• Sign in with your mobile number (OTP) or email
+• Choose a bike, auto, car or pickup for your parcel
+• See the fare before you book
+• Check your wallet balance
+</en-IN>

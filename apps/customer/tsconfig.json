@@ -3,6 +3,9 @@
   "compilerOptions": {
     "strict": true,
     "paths": {
+      "@msg91comm/sendotp-react-native": [
+        "./src/types/msg91.d.ts"
+      ],
       "@/*": [
         "./src/*"
       ],
@@ -14,6 +17,7 @@
   "include": [
     "src/app/**/*.tsx",
     "src/lib/**/*.ts",
+    "src/types/**/*.d.ts",
     "src/components/ui/**/*.tsx",
     "src/components/ui/**/*.ts",
     "src/components/location-picker-modal.tsx",
@@ -23,6 +27,7 @@
     "src/components/loading-buffer-pill.tsx",
     "src/components/packers-movers-modal.tsx",
     "src/components/bottom-navigation-bar.tsx",
+    "src/components/wallet-tab.tsx",
     ".expo/types/**/*.ts",
     "expo-env.d.ts"
   ]

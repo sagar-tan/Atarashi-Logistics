@@ -10,6 +10,7 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
     }
     const cleanPhone = phone.trim();
 
+    // Public endpoint: never return the person's name (it would leak PII for any phone number).
     // Check Supabase if configured
     if (app.supabase) {
       try {
@@ -25,7 +26,6 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
           return reply.send({
             registered: true,
             onboarding_completed: Boolean(data.onboarding_completed),
-            name: data.full_name || null,
           });
         }
       } catch (err) {
@@ -39,11 +39,10 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
       return reply.send({
         registered: true,
         onboarding_completed: memProfile.onboarding_completed,
-        name: memProfile.full_name,
       });
     }
 
-    return reply.send({ registered: false, onboarding_completed: false, name: null });
+    return reply.send({ registered: false, onboarding_completed: false });
   });
 
   // 2. Server-side check: is user new or registered, onboarding status & dynamic steps

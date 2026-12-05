@@ -5,7 +5,7 @@ import { MemoryStore } from '../src/store/memory-store.js';
 
 test('User Onboarding & Server-Side Registration Suite', async (t) => {
   const store = new MemoryStore();
-  const app = buildApp({ store, logger: false });
+  const app = buildApp({ store, logger: false, allowTestTokens: true });
 
   const newCustomerAuth = { authorization: 'Bearer test-jwt-brand-new-customer' };
   const existingCustomerAuth = { authorization: 'Bearer test-jwt-returning-customer' };
@@ -116,6 +116,6 @@ test('User Onboarding & Server-Side Registration Suite', async (t) => {
     const body = res.json();
     assert.equal(body.registered, true);
     assert.equal(body.onboarding_completed, true);
-    assert.equal(body.name, 'Aarav Patel');
+    assert.equal(body.name, undefined); // public endpoint must not leak the name
   });
 });

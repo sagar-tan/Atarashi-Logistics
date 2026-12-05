@@ -4,6 +4,7 @@
  */
 
 import type { Coordinates, VehicleType, BookingStatus } from '@atarashi/domain';
+import { supabase } from './supabase';
 
 const BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL ?? 'https://atarashi-logistics-api.onrender.com';
 
@@ -44,7 +45,26 @@ export interface BookingResponse {
   created_at: string;
 }
 
+export interface WalletSummary {
+  balance_paise: number;
+  entries: { id: string; amount_paise: number; entry_type: string; created_at: string }[];
+}
+
+/** Bearer header for the signed-in user; the API rejects mutating calls without it. */
+async function authHeaders(): Promise<Record<string, string>> {
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 export const api = {
+  /** Server-side wallet balance and recent ledger entries. Throws on any failure (caller shows retry). */
+  async getWallet(): Promise<WalletSummary> {
+    const response = await fetch(`${BASE_URL}/v1/wallet`, { headers: await authHeaders() });
+    if (!response.ok) throw new Error(`Wallet request failed with HTTP ${response.status}`);
+    return await response.json();
+  },
+
   async getPricingQuote(
     pickup: Coordinates,
     dropoff: Coordinates,
@@ -95,7 +115,7 @@ export const api = {
     try {
       const response = await fetch(`${BASE_URL}/v1/bookings`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
         body: JSON.stringify(params),
       });
 
@@ -124,7 +144,7 @@ export const api = {
 
   async getBooking(id: string): Promise<BookingResponse | null> {
     try {
-      const response = await fetch(`${BASE_URL}/v1/bookings/${id}`);
+      const response = await fetch(`${BASE_URL}/v1/bookings/${id}`, { headers: await authHeaders() });
       if (!response.ok) return null;
       return await response.json();
     } catch {

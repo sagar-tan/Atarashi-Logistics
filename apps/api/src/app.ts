@@ -1,11 +1,13 @@
-import Fastify, { type FastifyServerOptions } from 'fastify';
+import Fastify, { type FastifyReply, type FastifyRequest, type FastifyServerOptions } from 'fastify';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { healthRoutes } from './routes/health.js';
 import { pricingRoutes } from './routes/pricing.js';
 import { bookingRoutes } from './routes/bookings.js';
 import { driverRoutes } from './routes/driver.js';
 import { walletRoutes } from './routes/wallet.js';
+import { walletWebhookRoutes } from './routes/wallet-webhook.js';
 import { userRoutes } from './routes/user.js';
+import { msg91Routes } from './routes/msg91.js';
 import { legalRoutes } from './routes/legal.js';
 import { MemoryStore, defaultStore } from './store/memory-store.js';
 
@@ -20,6 +22,7 @@ declare module 'fastify' {
   interface FastifyInstance {
     store: MemoryStore;
     supabase: SupabaseClient | null;
+    requireRole: (role: string) => (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
   }
   interface FastifyRequest {
     user?: AuthUser;
@@ -29,10 +32,24 @@ declare module 'fastify' {
 export interface AppOptions extends FastifyServerOptions {
   store?: MemoryStore;
   supabase?: SupabaseClient | null;
+  /**
+   * Accept `test-*` bearer tokens as fake identities. Test suites only: it is
+   * never read from the environment, so a deployed server cannot enable it.
+   */
+  allowTestTokens?: boolean;
+}
+
+/** Test identities: test-jwt-<id> / test-token-customer => customer, test-token-driver / test-driver-<id> => driver. */
+function resolveTestToken(token: string): AuthUser | null {
+  if (token === 'test-token-customer') return { id: 'test-customer-id', role: 'customer' };
+  if (token === 'test-token-driver') return { id: 'test-driver-id', role: 'driver' };
+  if (token.startsWith('test-driver-')) return { id: token.slice('test-driver-'.length), role: 'driver' };
+  if (token.startsWith('test-jwt-')) return { id: token.slice('test-jwt-'.length), role: 'customer' };
+  return null;
 }
 
 export function buildApp(opts: AppOptions = {}) {
-  const { store = defaultStore, ...fastifyOpts } = opts;
+  const { store = defaultStore, allowTestTokens = false, supabase: _ignoredSupabase, ...fastifyOpts } = opts;
   const app = Fastify({
     logger: fastifyOpts.logger ?? false,
     trustProxy: true,
@@ -40,10 +57,12 @@ export function buildApp(opts: AppOptions = {}) {
   });
 
   const supabaseUrl = process.env.SUPABASE_URL || process.env.EXPO_PUBLIC_SUPABASE_URL;
-  const supabaseKey =
-    process.env.SUPABASE_SECRET_KEY ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  // Service key only. The publishable key cannot call auth.admin.* or write the wallet, so falling
+  // back to it just produced confusing half-working logins.
+  const supabaseKey = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (opts.supabase === undefined && supabaseUrl && !supabaseKey) {
+    console.warn('[api] SUPABASE_SECRET_KEY is not set: OTP login and persistent wallet are disabled');
+  }
 
   const supabaseClient: SupabaseClient | null =
     opts.supabase !== undefined
@@ -62,23 +81,17 @@ export function buildApp(opts: AppOptions = {}) {
     if (authHeader && authHeader.startsWith('Bearer ')) {
       const token = authHeader.slice(7).trim();
       if (token) {
-        // Fast test token resolution for isolated test environments
-        if (token.startsWith('test-jwt-') || token === 'test-token-customer') {
-          request.user = {
-            id: token === 'test-token-customer' ? 'test-customer-id' : token.replace('test-jwt-', ''),
-            role: 'customer',
-          };
-        } else if (token === 'test-token-driver') {
-          request.user = {
-            id: 'test-driver-id',
-            role: 'driver',
-          };
+        const testUser = allowTestTokens ? resolveTestToken(token) : null;
+        if (testUser) {
+          request.user = testUser;
         } else if (supabaseClient) {
           try {
             const { data, error } = await supabaseClient.auth.getUser(token);
             if (!error && data?.user) {
               const u = data.user;
-              let role = (u.user_metadata?.role as string) || 'customer';
+              // Role comes ONLY from the server-managed user_roles table. user_metadata is
+              // client-writable at sign-up, so it must never grant driver/admin.
+              let role = 'customer';
               try {
                 const { data: roleRow } = await supabaseClient
                   .from('user_roles')
@@ -90,7 +103,7 @@ export function buildApp(opts: AppOptions = {}) {
                   role = roleRow.role;
                 }
               } catch {
-                // Keep default/metadata role
+                // Keep least-privilege default
               }
 
               request.user = {
@@ -113,7 +126,8 @@ export function buildApp(opts: AppOptions = {}) {
       const urlPath = request.url.split('?')[0];
       // /v1/pricing/quote is a public fare estimation calculation, not a mutation
       // /v1/auth/check-phone is a public lookup
-      const isPublicEndpoint = urlPath === '/v1/pricing/quote' || urlPath === '/v1/auth/check-phone';
+      const isPublicEndpoint = urlPath === '/v1/pricing/quote' || urlPath === '/v1/auth/check-phone' ||
+        urlPath === '/v1/auth/msg91/verify' || urlPath === '/v1/wallet/webhook'; // webhook is signature-authenticated
 
       if (!isPublicEndpoint && !request.user) {
         return reply.status(401).send({
@@ -124,13 +138,25 @@ export function buildApp(opts: AppOptions = {}) {
     }
   });
 
+  // Reusable guard: 401 when not signed in, 403 when the role does not match.
+  app.decorate('requireRole', (role: string) => async (request: FastifyRequest, reply: FastifyReply) => {
+    if (!request.user) {
+      return reply.status(401).send({ error: 'Unauthorized', message: 'Bearer token required' });
+    }
+    if (request.user.role !== role) {
+      return reply.status(403).send({ error: 'Forbidden', message: `This action requires the ${role} role` });
+    }
+  });
+
   // Register all route modules
   app.register(healthRoutes);
   app.register(pricingRoutes);
   app.register(bookingRoutes);
   app.register(driverRoutes);
   app.register(walletRoutes);
+  app.register(walletWebhookRoutes);
   app.register(userRoutes);
+  app.register(msg91Routes);
   app.register(legalRoutes);
 
   return app;

@@ -15,3 +15,8 @@ supabase/.temp/
 scratch/
 *.png
 *.xml
+
+# Play release artifacts and signing keys (never commit)
+releases/
+*.keystore
+*.jks
