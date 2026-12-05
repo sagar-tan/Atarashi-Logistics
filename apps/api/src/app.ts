@@ -14,6 +14,7 @@ import { adminRoutes } from './routes/admin.js';
 import { moveRoutes } from './routes/moves.js';
 import { adminMoveRoutes } from './routes/admin-moves.js';
 import { MemoryMoveRepo, SupabaseMoveRepo, type MoveRepo } from './store/moves.js';
+import { legalRoutes } from './routes/legal.js';
 import { MemoryStore, defaultStore } from './store/memory-store.js';
 import {
   MemoryDocumentStorage,
@@ -265,6 +266,7 @@ export function buildApp(opts: AppOptions = {}) {
   app.register(adminRoutes);
   app.register(moveRoutes);
   app.register(adminMoveRoutes);
+  app.register(legalRoutes);
 
   return app;
 }
