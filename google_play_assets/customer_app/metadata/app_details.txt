@@ -1,60 +1,59 @@
-# Atarashi Customer App - Google Play Store Listing Metadata
-Package Name: com.atarashi.customer
+Atarashi customer app: Google Play listing text for v0.0.1 (versionCode 1)
+Package: com.atarashi.customer
+Default language: English (India), en-IN
+Rewritten 2026-12-02 to describe only what 0.0.1 does. Do not add features until they ship.
 
---------------------------------------------------------------------------------
-1. APP TITLE (Maximum 30 characters)
---------------------------------------------------------------------------------
-Atarashi: Instant Delivery
+================================================================================
+APP NAME (max 30 characters; this one is 29)
+================================================================================
+Atarashi: Parcel Delivery App
 
---------------------------------------------------------------------------------
-2. SHORT DESCRIPTION (Maximum 80 characters)
---------------------------------------------------------------------------------
-Fast, intra-city parcel & freight delivery with 2-wheelers, 3-wheelers & trucks.
+================================================================================
+SHORT DESCRIPTION (max 80 characters; this one is 74)
+================================================================================
+Book a bike, auto, car or pickup for your parcel and see the fare upfront.
 
---------------------------------------------------------------------------------
-3. FULL DESCRIPTION (Maximum 4,000 characters)
---------------------------------------------------------------------------------
-Atarashi is India's next-generation intra-city on-demand logistics and parcel delivery platform. Designed for modern individuals, small businesses, and enterprises, Atarashi delivers your packages across town quickly, safely, and transparently.
+================================================================================
+FULL DESCRIPTION (max 4,000 characters)
+================================================================================
+Atarashi is a parcel delivery app for sending packages within your city. Choose a vehicle that fits your parcel, enter pickup and drop-off addresses, and see the fare before you book.
 
-Whether you need to send urgent documents across the city, transport retail goods, move household essentials, or dispatch commercial freight, Atarashi connects you with verified delivery partners in minutes.
+This is an early release. We are opening it to a small group of users first and adding features with each update.
 
-KEY FEATURES:
+PICK THE RIGHT VEHICLE
+• Bike for documents and small parcels
+• Auto for boxes and medium loads
+• Car for fragile or bulkier items
+• Pickup for heavy goods and larger loads
 
-🛵 Multi-Vehicle Fleet for Every Load
-• 2-Wheeler Courier: Fast, cost-effective delivery for parcels up to 20 kg (documents, parcels, clothes, groceries, electronics).
-• 3-Wheeler Auto / Cargo: Ideal for medium consignments up to 300 kg (boxes, home appliances, business inventories).
-• Trucks & Freight (Tata Ace, Pickup 8ft): Heavy commercial freight and furniture shifting up to 1,000 kg.
-• House & Office Shifting: Dedicated micro-relocation support with careful handling.
+SEE THE FARE FIRST
+• Search for pickup and drop-off addresses with map suggestions
+• Get a fare quote for each vehicle before you book
+• Fares shown in rupees, with no hidden charges added later
 
-⚡ Real-Time Transparent Pricing
-• No hidden fees or surprise surge charges.
-• Upfront distance-based fare calculation in paise with clear invoice breakdowns.
-• Multiple payment options: UPI, Wallets, Net Banking, Credit/Debit cards (via Razorpay), or Cash on Delivery.
+WALLET
+• See your Atarashi wallet balance in the app
+• Wallet top-ups are coming in a later update
 
-📍 Live GPS Courier Tracking
-• Real-time map tracking of your assigned delivery courier from pickup to drop-off.
-• Live ETA updates and instant courier contact via masked in-app calling.
+SIGN IN YOUR WAY
+• Sign in with your mobile number and a one-time password
+• Or use email and password
+• Your session is stored in your phone's encrypted keystore
 
-🔒 Safe & Verified Delivery
-• Secure 4-digit OTP verification at pickup and delivery to ensure zero package mix-ups.
-• Complete digital Proof of Delivery (POD) with photo confirmation and digital signature.
-• 100% verified, background-checked delivery partners.
+FOR BUSINESSES
+• Add your business name and GSTIN during set-up for GST invoices
 
-🏢 Atarashi for Business (B2B Logistics)
-• Automated GST-compliant invoicing with input tax credit support.
-• Multi-stop routing to deliver to multiple clients in a single trip.
-• Dedicated enterprise dashboard for high-volume order dispatch and tracking.
+YOUR DATA
+• The app does not use your phone's GPS, contacts or photos
+• No ads, and we do not sell your data
+• Ask to delete your account any time (link in the listing)
 
-🇮🇳 Fast, Secure Login
-• Frictionless 10-digit mobile number login with instant SMS OTP.
-• Secured with hardware-backed Android KeyStore AES-256 encrypted authentication.
+Need help? Email info@atarashiin.org
 
-Download Atarashi today and experience effortless intra-city parcel delivery!
-
---------------------------------------------------------------------------------
-4. CATEGORY & TAGS
---------------------------------------------------------------------------------
-Category: Maps & Navigation / Business / Logistics
-Tags: Delivery, Courier, Logistics, Parcel, Freight, Truck Booking, Moving Services
-Target Age: 18 and older
-Content Rating: Everyone (PEGI 3 / IARC)
+================================================================================
+CATEGORY / TAGS / AUDIENCE
+================================================================================
+App category: Maps & Navigation (alternatives: Business, Lifestyle)
+Tags (pick up to 5 in Console): Delivery, Courier, Logistics
+Target audience: 18 and over
+Contains ads: No

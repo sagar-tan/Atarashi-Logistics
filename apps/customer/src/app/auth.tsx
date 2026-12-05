@@ -364,7 +364,7 @@ export default function AuthScreen() {
                 <View style={styles.stepHeader}>
                   <Text style={styles.cardHeading}>Enter your phone number</Text>
                   <Text style={styles.cardSubheading}>
-                    We will send a 6-digit one-time verification password (OTP).
+                    We will send a one-time verification password (OTP) by SMS.
                   </Text>
                 </View>
 

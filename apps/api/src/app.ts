@@ -8,6 +8,7 @@ import { walletRoutes } from './routes/wallet.js';
 import { walletWebhookRoutes } from './routes/wallet-webhook.js';
 import { userRoutes } from './routes/user.js';
 import { msg91Routes } from './routes/msg91.js';
+import { legalRoutes } from './routes/legal.js';
 import { MemoryStore, defaultStore } from './store/memory-store.js';
 
 export interface AuthUser {
@@ -156,6 +157,7 @@ export function buildApp(opts: AppOptions = {}) {
   app.register(walletWebhookRoutes);
   app.register(userRoutes);
   app.register(msg91Routes);
+  app.register(legalRoutes);
 
   return app;
 }
