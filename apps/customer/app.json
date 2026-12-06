@@ -36,6 +36,18 @@
       "output": "server",
       "favicon": "./assets/images/favicon.png"
     },
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/68baa8bf-5ca2-4775-9afa-6f22329052b0",
+      "enabled": true,
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0,
+      "requestHeaders": {
+        "expo-channel-name": "production"
+      }
+    },
     "plugins": [
       "expo-router",
       [
@@ -58,6 +70,12 @@
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": false
-    }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "68baa8bf-5ca2-4775-9afa-6f22329052b0"
+      }
+    },
+    "owner": "sagar.tanwar"
   }
 }
