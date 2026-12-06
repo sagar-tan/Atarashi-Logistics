@@ -11,6 +11,9 @@ import { userRoutes } from './routes/user.js';
 import { msg91Routes } from './routes/msg91.js';
 import { driverVerificationRoutes } from './routes/driver-verification.js';
 import { adminRoutes } from './routes/admin.js';
+import { moveRoutes } from './routes/moves.js';
+import { adminMoveRoutes } from './routes/admin-moves.js';
+import { MemoryMoveRepo, SupabaseMoveRepo, type MoveRepo } from './store/moves.js';
 import { legalRoutes } from './routes/legal.js';
 import { MemoryStore, defaultStore } from './store/memory-store.js';
 import {
@@ -42,6 +45,8 @@ declare module 'fastify' {
     supabase: SupabaseClient | null;
     verifications: DriverVerificationRepo;
     documents: DocumentStorage;
+    /** Packers & Movers requests: Supabase in production, memory in tests/local without a key. */
+    moves: MoveRepo;
     config: ApiConfig;
     /** Current time in ms. Injectable so expiry and cooldown rules can be tested. */
     now: () => number;
@@ -59,6 +64,7 @@ export interface AppOptions extends FastifyServerOptions {
   supabase?: SupabaseClient | null;
   verifications?: DriverVerificationRepo;
   documents?: DocumentStorage;
+  moves?: MoveRepo;
   config?: Partial<ApiConfig>;
   now?: () => number;
   /**
@@ -97,6 +103,7 @@ export function buildApp(opts: AppOptions = {}) {
     supabase: _ignoredSupabase,
     verifications: injectedVerifications,
     documents: injectedDocuments,
+    moves: injectedMoves,
     config: configOverrides,
     now = Date.now,
     ...fastifyOpts
@@ -147,6 +154,11 @@ export function buildApp(opts: AppOptions = {}) {
   app.decorate(
     'documents',
     injectedDocuments ?? (supabaseClient ? new SupabaseDocumentStorage(supabaseClient) : new MemoryDocumentStorage())
+  );
+
+  app.decorate(
+    'moves',
+    injectedMoves ?? (supabaseClient ? new SupabaseMoveRepo(supabaseClient) : new MemoryMoveRepo(store))
   );
 
   // Fastify onRequest auth preHandler hook
@@ -260,6 +272,8 @@ export function buildApp(opts: AppOptions = {}) {
   app.register(msg91Routes);
   app.register(driverVerificationRoutes);
   app.register(adminRoutes);
+  app.register(moveRoutes);
+  app.register(adminMoveRoutes);
   app.register(legalRoutes);
 
   return app;

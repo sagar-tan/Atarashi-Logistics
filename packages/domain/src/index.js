@@ -203,3 +203,145 @@ export const driverVerificationRejectSchema = z.object({
   reason: z.string().trim().min(5, 'Give the driver a reason of at least 5 characters'),
 });
 
+// ---------- Packers & Movers (house shifting) ----------
+// Lifecycle: requested -> quoted -> confirmed -> crew_assigned -> in_progress -> completed, or cancelled.
+// Prices are computed by the API from the move_pricing table. Clients never send a fare.
+
+export const moveStatusSchema = z.enum([
+  'requested',
+  'quoted',
+  'confirmed',
+  'crew_assigned',
+  'in_progress',
+  'completed',
+  'cancelled',
+]);
+
+export const moveAccessSchema = z.enum(['lift', 'no_lift', 'ground_floor']);
+export const movePackingSchema = z.enum(['superior', 'none']);
+/** 'wallet': booking amount from the wallet when accepting the quote. 'cash': whole bill in cash after the move. */
+export const movePaymentMethodSchema = z.enum(['wallet', 'cash']);
+/** Served city id (a row in move_cities), e.g. 'greater_noida'. */
+export const moveCityIdSchema = z.string().regex(/^[a-z0-9_]{2,40}$/, 'Pick a city we serve');
+export const moveItemCategorySchema = z.enum(['hall', 'bedroom', 'kitchen', 'others']);
+
+/** Highest floor value accepted. 5 means "5th floor or above"; ops can adjust the quote for taller buildings. */
+export const MOVE_MAX_FLOOR = 5;
+
+/** One-hour pickup slots, by start hour in IST (8 = 8:00-9:00 AM ... 18 = 6:00-7:00 PM). */
+export const MOVE_SLOT_START_HOURS = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
+
+/** Items a customer can add. The API accepts only these ids. Weights are typical, for crew and truck planning. */
+export const moveItemCatalog = [
+  { id: 'h_sofa_1', name: 'Single seater sofa', category: 'hall', subtitle: 'Armchair / single lounge chair', weight_kg: 20 },
+  { id: 'h_sofa_2', name: '2 seater sofa', category: 'hall', subtitle: 'Standard loveseat couch', weight_kg: 40 },
+  { id: 'h_sofa_3', name: '3 seater sofa', category: 'hall', subtitle: 'Full-length living room sofa', weight_kg: 65, tag: 'Bulky' },
+  { id: 'h_recliner', name: 'Recliner', category: 'hall', subtitle: 'Single plush motorized/manual recliner', weight_kg: 45 },
+  { id: 'h_chairs', name: 'Chairs', category: 'hall', subtitle: 'Dining or accent chairs (per piece)', weight_kg: 7 },
+  { id: 'h_center_table', name: 'Center Table', category: 'hall', subtitle: 'Coffee table with glass/wood surface', weight_kg: 18, fragile: true },
+  { id: 'h_dining_table', name: 'Dining Table', category: 'hall', subtitle: '4 to 6 seater dining table', weight_kg: 50, needs_dismantling: true, tag: 'Dismantle' },
+  { id: 'h_tv', name: 'TV/Monitor', category: 'hall', subtitle: 'Flat screen TV/Monitor (32 to 65 inch)', weight_kg: 16, fragile: true, tag: 'Fragile' },
+  { id: 'h_cabinet', name: 'Cabinet', category: 'hall', subtitle: 'Bookshelf / TV display cabinet', weight_kg: 40 },
+  { id: 'h_mandir', name: 'Mandir', category: 'hall', subtitle: 'Pooja wooden or marble mandir', weight_kg: 22, fragile: true, tag: 'Sacred & Fragile' },
+  { id: 'b_king_bed', name: 'King Bed', category: 'bedroom', subtitle: 'King size bed frame & headboard', weight_kg: 80, needs_dismantling: true, tag: 'Dismantle' },
+  { id: 'b_queen_bed', name: 'Queen Bed', category: 'bedroom', subtitle: 'Queen size bed frame & storage box', weight_kg: 65, needs_dismantling: true, tag: 'Dismantle' },
+  { id: 'b_mattress', name: 'Mattress', category: 'bedroom', subtitle: 'Single or double comfort mattress', weight_kg: 25 },
+  { id: 'b_wardrobe', name: 'Wardrobe', category: 'bedroom', subtitle: '2 or 3 door wooden/steel almirah', weight_kg: 85, needs_dismantling: true, tag: 'Heavy' },
+  { id: 'b_ac', name: 'AC', category: 'bedroom', subtitle: 'Indoor split / window AC unit', weight_kg: 40, fragile: true },
+  { id: 'b_dressing_table', name: 'Dressing Table', category: 'bedroom', subtitle: 'Vanity mirror unit with storage', weight_kg: 35, fragile: true, tag: 'Fragile' },
+  { id: 'k_refrigerator', name: 'Refrigerator', category: 'kitchen', subtitle: 'Single or double door fridge', weight_kg: 60, fragile: true, tag: 'Heavy Appliance' },
+  { id: 'k_washing_machine', name: 'Washing Machine', category: 'kitchen', subtitle: 'Top or front load washer', weight_kg: 55, tag: 'Heavy Appliance' },
+  { id: 'k_microwave', name: 'Microwave', category: 'kitchen', subtitle: 'Countertop microwave / OTG oven', weight_kg: 15, fragile: true },
+  { id: 'k_gas_stove', name: 'Gas Stove', category: 'kitchen', subtitle: '2, 3 or 4 burner cooktop', weight_kg: 9, fragile: true },
+  { id: 'k_kitchen_boxes', name: 'Kitchen Box Cartons', category: 'kitchen', subtitle: 'Packed crockery, utensils & jars', weight_kg: 14 },
+  { id: 'o_study_table', name: 'Study Table / Desk', category: 'others', subtitle: 'Computer desk or study table', weight_kg: 24 },
+  { id: 'o_office_chair', name: 'Office Chair', category: 'others', subtitle: 'Ergonomic swivel work chair', weight_kg: 15 },
+  { id: 'o_shoe_rack', name: 'Shoe Rack', category: 'others', subtitle: 'Wooden / metal shoe cabinet', weight_kg: 14 },
+  { id: 'o_storage_box', name: 'Storage Box / Carton', category: 'others', subtitle: 'General shifting corrugated box', weight_kg: 15 },
+  { id: 'o_luggage', name: 'Luggage / Suitcase', category: 'others', subtitle: 'Large luggage bag or trunk', weight_kg: 18 },
+  { id: 'o_bicycle', name: 'Bicycle', category: 'others', subtitle: 'Adult or kids bicycle', weight_kg: 14 },
+  { id: 'o_water_purifier', name: 'Water Purifier (RO)', category: 'others', subtitle: 'Wall mounted RO drinking unit', weight_kg: 10, fragile: true },
+  { id: 'o_clothes_stand', name: 'Clothes Drying Stand', category: 'others', subtitle: 'Foldable steel cloth drying rack', weight_kg: 6 },
+];
+
+const moveItemIds = moveItemCatalog.map((i) => i.id);
+
+export const moveLocationSchema = z
+  .object({
+    address: z.string().trim().min(10, 'Enter the full address with flat or house number').max(300),
+    floor: z.number().int().min(0).max(MOVE_MAX_FLOOR),
+    access: moveAccessSchema,
+  })
+  .refine((l) => l.access !== 'ground_floor' || l.floor === 0, {
+    message: 'Ground floor access must use floor 0',
+    path: ['floor'],
+  });
+
+export const moveItemSchema = z.object({
+  item_id: z.enum(moveItemIds),
+  quantity: z.number().int().min(1).max(50),
+});
+
+const moveEstimateShape = {
+  city_id: moveCityIdSchema,
+  pickup: moveLocationSchema,
+  drop: moveLocationSchema,
+  items: z
+    .array(moveItemSchema)
+    .min(1, 'Add at least one item')
+    .max(moveItemIds.length)
+    .refine((items) => new Set(items.map((i) => i.item_id)).size === items.length, {
+      message: 'Each item may appear only once; use quantity instead',
+    }),
+  move_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a YYYY-MM-DD date'),
+  packing: movePackingSchema,
+  unpacking: z.boolean(),
+  carpentry: z.boolean(),
+};
+
+export const moveEstimateRequestSchema = z.object(moveEstimateShape);
+
+export const createMoveSchema = z.object({
+  ...moveEstimateShape,
+  slot_start_hour: z
+    .number()
+    .int()
+    .refine((h) => MOVE_SLOT_START_HOURS.includes(h), 'Pick one of the listed slots'),
+  payment_method: movePaymentMethodSchema,
+  notes: z.string().trim().max(500).optional(),
+  /** Client-generated id so a retried submit cannot create a second move. */
+  client_request_id: z.string().trim().min(8).max(64).optional(),
+});
+
+export const moveCustomerCancelSchema = z.object({
+  reason: z.string().trim().max(300).optional(),
+});
+
+// Admin (ops) actions
+export const moveQuoteSchema = z.object({
+  quote_paise: z.number().int().min(100).max(10_000_000),
+  /** Omit to use the standard rule (a share of the quote within min/max). 0 waives it. */
+  booking_amount_paise: z.number().int().min(0).optional(),
+  note: z.string().trim().max(500).optional(),
+});
+
+export const moveCrewSchema = z.object({
+  crew_name: z.string().trim().min(2, 'Enter the crew lead or team name').max(100),
+  crew_phone: z
+    .string()
+    .transform((v) => v.replace(/[\s-]/g, ''))
+    .pipe(z.string().regex(/^(\+91)?[6-9]\d{9}$/, 'Enter a valid Indian mobile number'))
+    .optional(),
+  crew_size: z.number().int().min(1).max(30).optional(),
+  vehicle_number: z.string().trim().max(20).optional(),
+});
+
+export const moveAdminStatusSchema = z.object({
+  status: z.enum(['confirmed', 'in_progress', 'completed']),
+  note: z.string().trim().max(500).optional(),
+});
+
+export const moveAdminCancelSchema = z.object({
+  reason: z.string().trim().min(5, 'Give the customer a reason of at least 5 characters').max(300),
+});
+
