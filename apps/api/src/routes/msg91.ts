@@ -72,10 +72,13 @@ export const msg91Routes: FastifyPluginAsync = async (app) => {
     // Existing users may have a real email; mint the link against whichever email they hold.
     let linkEmail = email;
     if (created.error) {
+      // Supabase Auth stores phones without the leading '+' ("919876543210"), and the signup trigger
+      // copies that into profiles.phone, so match both forms.
       const { data: profile } = await app.supabase
         .from('profiles')
         .select('id, email')
-        .eq('phone', phone)
+        .in('phone', [phone, phone.replace(/^\+/, '')])
+        .limit(1)
         .maybeSingle();
       if (!profile?.id) {
         // createUser failed for some reason other than "phone already registered". Do NOT mint a
