@@ -3,12 +3,18 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { buildApp } from '../src/app.js';
 import { MemoryStore } from '../src/store/memory-store.js';
+import { MemoryDriverVerificationRepo } from '../src/store/driver-verification.js';
 
 test('Gateway API Integration Suite', async (t) => {
   const store = new MemoryStore();
   process.env.RAZORPAY_KEY_ID = 'rzp_test_unit';
   process.env.RAZORPAY_KEY_SECRET = 'unit_test_secret';
-  const app = buildApp({ store, logger: false, allowTestTokens: true });
+  // Both test drivers are admin-approved so the trip-lifecycle tests get past the verification gate
+  // (the gate itself is covered in driver-verification.test.ts).
+  const verifications = new MemoryDriverVerificationRepo();
+  verifications.seed('driver-blr-1', { status: 'approved', vehicle_type: 'auto' });
+  verifications.seed('driver-blr-2', { status: 'approved', vehicle_type: 'auto' });
+  const app = buildApp({ store, verifications, logger: false, allowTestTokens: true });
 
   // Fake Razorpay Orders API so no test ever touches the network
   const realFetch = globalThis.fetch;
@@ -131,6 +137,7 @@ test('Gateway API Integration Suite', async (t) => {
         recipient_name: 'Test 2',
         recipient_phone: '+918888888888',
         payment_method: 'wallet',
+        prohibited_items_accepted: true,
       },
     });
     assert.equal(unauthBooking.statusCode, 401);
@@ -153,7 +160,6 @@ test('Gateway API Integration Suite', async (t) => {
 
   let createdBookingId = '';
   let pickupOtp = '';
-  let deliveryPin = '';
 
   await t.test('POST /v1/bookings creates booking with OTP, PIN, and calculated fare with JWT Auth', async () => {
     const res = await app.inject({
@@ -170,6 +176,7 @@ test('Gateway API Integration Suite', async (t) => {
         recipient_name: 'Ananya Roy',
         recipient_phone: '+919876543211',
         payment_method: 'wallet',
+        prohibited_items_accepted: true,
       },
     });
 
@@ -185,9 +192,9 @@ test('Gateway API Integration Suite', async (t) => {
 
     // Strict 4-digit codes verification
     assert.ok(typeof body.pickup_otp === 'string' && body.pickup_otp.length === 4);
-    assert.ok(typeof body.delivery_pin === 'string' && body.delivery_pin.length === 4);
+    // The delivery OTP is issued later, at the drop-off.
+    assert.equal(body.delivery_otp, null);
     pickupOtp = body.pickup_otp;
-    deliveryPin = body.delivery_pin;
   });
 
   await t.test('GET /v1/bookings/:id retrieves the booking', async () => {
@@ -283,9 +290,15 @@ test('Gateway API Integration Suite', async (t) => {
     assert.equal(body.driver_id, 'driver-blr-1');
     // The driver must not receive the handover codes
     assert.equal(body.pickup_otp, undefined);
-    assert.equal(body.delivery_pin, undefined);
+    assert.equal(body.delivery_otp, undefined);
 
-    // Re-accepting already accepted booking fails
+    // Re-accepting already accepted booking fails, even for a nearby online driver
+    await app.inject({
+      method: 'POST',
+      url: '/v1/driver/status',
+      headers: otherDriverAuth,
+      payload: { is_online: true, location: pickupCoords },
+    });
     const reAccept = await app.inject({
       method: 'POST',
       url: `/v1/driver/bookings/${createdBookingId}/accept`,
@@ -356,19 +369,36 @@ test('Gateway API Integration Suite', async (t) => {
     assert.equal(res.json().status, 'in_transit');
   });
 
-  await t.test('POST /v1/driver/bookings/:id/transition enforces PIN on delivery', async () => {
-    // 1. Wrong PIN rejected
+  await t.test('POST /v1/driver/bookings/:id/transition enforces the delivery OTP', async () => {
+    // 0. Driver sends the OTP at the drop-off; the customer reads it from their booking.
+    const issue = await app.inject({
+      method: 'POST',
+      url: `/v1/driver/bookings/${createdBookingId}/delivery-otp`,
+      headers: driverAuth,
+    });
+    assert.equal(issue.statusCode, 200);
+    assert.equal(issue.json().code, undefined);
+    const asCustomer = await app.inject({
+      method: 'GET',
+      url: `/v1/bookings/${createdBookingId}`,
+      headers: customerAuth,
+    });
+    const deliveryPin = asCustomer.json().delivery_otp.code as string;
+    assert.match(deliveryPin, /^\d{4}$/);
+    const wrongCode = deliveryPin === '0000' ? '1111' : '0000';
+
+    // 1. Wrong code rejected
     const wrongPinRes = await app.inject({
       method: 'POST',
       url: `/v1/driver/bookings/${createdBookingId}/transition`,
       headers: driverAuth,
       payload: {
         status: 'completed',
-        code: '9999',
+        code: wrongCode,
       },
     });
     assert.equal(wrongPinRes.statusCode, 400);
-    assert.ok(wrongPinRes.json().error.includes('delivery PIN'));
+    assert.equal(wrongPinRes.json().code, 'OtpIncorrect');
 
     // 2. Correct PIN completes booking
     const correctPinRes = await app.inject({

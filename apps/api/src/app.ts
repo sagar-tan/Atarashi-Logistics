@@ -1,4 +1,5 @@
 import Fastify, { type FastifyReply, type FastifyRequest, type FastifyServerOptions } from 'fastify';
+import cors from '@fastify/cors';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { healthRoutes } from './routes/health.js';
 import { pricingRoutes } from './routes/pricing.js';
@@ -8,21 +9,45 @@ import { walletRoutes } from './routes/wallet.js';
 import { walletWebhookRoutes } from './routes/wallet-webhook.js';
 import { userRoutes } from './routes/user.js';
 import { msg91Routes } from './routes/msg91.js';
+import { driverVerificationRoutes } from './routes/driver-verification.js';
+import { adminRoutes } from './routes/admin.js';
 import { legalRoutes } from './routes/legal.js';
 import { MemoryStore, defaultStore } from './store/memory-store.js';
+import {
+  MemoryDocumentStorage,
+  MemoryDriverVerificationRepo,
+  SupabaseDocumentStorage,
+  SupabaseDriverVerificationRepo,
+  type DocumentStorage,
+  type DriverVerificationRepo,
+  licenceExpired,
+} from './store/driver-verification.js';
+import { loadConfig, type ApiConfig } from './config.js';
 
 export interface AuthUser {
   id: string;
+  /** Primary role for display and back-compat: admin > driver > customer. Use `roles` for checks. */
   role: string;
+  /** Every role granted in user_roles. A driver usually also holds 'customer'. */
+  roles: string[];
   email?: string;
   phone?: string;
 }
+
+type PreHandler = (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
 
 declare module 'fastify' {
   interface FastifyInstance {
     store: MemoryStore;
     supabase: SupabaseClient | null;
-    requireRole: (role: string) => (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
+    verifications: DriverVerificationRepo;
+    documents: DocumentStorage;
+    config: ApiConfig;
+    /** Current time in ms. Injectable so expiry and cooldown rules can be tested. */
+    now: () => number;
+    requireRole: (role: string) => PreHandler;
+    /** Driver role AND an admin-approved Aadhaar verification. Re-checked on every request. */
+    requireVerifiedDriver: PreHandler;
   }
   interface FastifyRequest {
     user?: AuthUser;
@@ -32,6 +57,10 @@ declare module 'fastify' {
 export interface AppOptions extends FastifyServerOptions {
   store?: MemoryStore;
   supabase?: SupabaseClient | null;
+  verifications?: DriverVerificationRepo;
+  documents?: DocumentStorage;
+  config?: Partial<ApiConfig>;
+  now?: () => number;
   /**
    * Accept `test-*` bearer tokens as fake identities. Test suites only: it is
    * never read from the environment, so a deployed server cannot enable it.
@@ -39,17 +68,39 @@ export interface AppOptions extends FastifyServerOptions {
   allowTestTokens?: boolean;
 }
 
-/** Test identities: test-jwt-<id> / test-token-customer => customer, test-token-driver / test-driver-<id> => driver. */
+function primaryRole(roles: string[]): string {
+  for (const r of ['admin', 'moderator', 'driver']) if (roles.includes(r)) return r;
+  return 'customer';
+}
+
+function testUser(id: string, roles: string[]): AuthUser {
+  return { id, roles, role: primaryRole(roles) };
+}
+
+/**
+ * Test identities: test-jwt-<id> / test-token-customer => customer,
+ * test-token-driver / test-driver-<id> => driver, test-admin-<id> => admin.
+ */
 function resolveTestToken(token: string): AuthUser | null {
-  if (token === 'test-token-customer') return { id: 'test-customer-id', role: 'customer' };
-  if (token === 'test-token-driver') return { id: 'test-driver-id', role: 'driver' };
-  if (token.startsWith('test-driver-')) return { id: token.slice('test-driver-'.length), role: 'driver' };
-  if (token.startsWith('test-jwt-')) return { id: token.slice('test-jwt-'.length), role: 'customer' };
+  if (token === 'test-token-customer') return testUser('test-customer-id', ['customer']);
+  if (token === 'test-token-driver') return testUser('test-driver-id', ['driver']);
+  if (token.startsWith('test-driver-')) return testUser(token.slice('test-driver-'.length), ['driver']);
+  if (token.startsWith('test-admin-')) return testUser(token.slice('test-admin-'.length), ['admin']);
+  if (token.startsWith('test-jwt-')) return testUser(token.slice('test-jwt-'.length), ['customer']);
   return null;
 }
 
 export function buildApp(opts: AppOptions = {}) {
-  const { store = defaultStore, allowTestTokens = false, supabase: _ignoredSupabase, ...fastifyOpts } = opts;
+  const {
+    store = defaultStore,
+    allowTestTokens = false,
+    supabase: _ignoredSupabase,
+    verifications: injectedVerifications,
+    documents: injectedDocuments,
+    config: configOverrides,
+    now = Date.now,
+    ...fastifyOpts
+  } = opts;
   const app = Fastify({
     logger: fastifyOpts.logger ?? false,
     trustProxy: true,
@@ -71,8 +122,32 @@ export function buildApp(opts: AppOptions = {}) {
       ? createClient(supabaseUrl, supabaseKey)
       : null;
 
+  // Browser clients (the admin console) send an Authorization header, which triggers a CORS preflight.
+  // Only listed origins are allowed. The mobile apps send no Origin header and are unaffected.
+  const allowedOrigins = (process.env.ADMIN_ALLOWED_ORIGINS ?? 'http://localhost:5173')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  app.register(cors, {
+    origin: (origin, cb) => cb(null, !origin || allowedOrigins.includes(origin)),
+    methods: ['GET', 'POST'],
+    allowedHeaders: ['authorization', 'content-type'],
+    maxAge: 600,
+  });
+
   app.decorate('store', store);
   app.decorate('supabase', supabaseClient);
+  app.decorate('config', { ...loadConfig(), ...configOverrides });
+  app.decorate('now', now);
+  app.decorate(
+    'verifications',
+    injectedVerifications ??
+      (supabaseClient ? new SupabaseDriverVerificationRepo(supabaseClient) : new MemoryDriverVerificationRepo())
+  );
+  app.decorate(
+    'documents',
+    injectedDocuments ?? (supabaseClient ? new SupabaseDocumentStorage(supabaseClient) : new MemoryDocumentStorage())
+  );
 
   // Fastify onRequest auth preHandler hook
   app.addHook('onRequest', async (request, reply) => {
@@ -91,24 +166,23 @@ export function buildApp(opts: AppOptions = {}) {
               const u = data.user;
               // Role comes ONLY from the server-managed user_roles table. user_metadata is
               // client-writable at sign-up, so it must never grant driver/admin.
-              let role = 'customer';
+              // A user can hold several roles (primary key is user_id + role), so load all of them.
+              let roles: string[] = [];
               try {
-                const { data: roleRow } = await supabaseClient
+                const { data: roleRows } = await supabaseClient
                   .from('user_roles')
                   .select('role')
-                  .eq('user_id', u.id)
-                  .limit(1)
-                  .maybeSingle();
-                if (roleRow?.role) {
-                  role = roleRow.role;
-                }
+                  .eq('user_id', u.id);
+                roles = (roleRows ?? []).map((r: { role: string }) => r.role);
               } catch {
                 // Keep least-privilege default
               }
+              if (roles.length === 0) roles = ['customer'];
 
               request.user = {
                 id: u.id,
-                role,
+                role: primaryRole(roles),
+                roles,
                 email: u.email,
                 phone: u.phone,
               };
@@ -143,8 +217,35 @@ export function buildApp(opts: AppOptions = {}) {
     if (!request.user) {
       return reply.status(401).send({ error: 'Unauthorized', message: 'Bearer token required' });
     }
-    if (request.user.role !== role) {
+    if (!request.user.roles.includes(role)) {
       return reply.status(403).send({ error: 'Forbidden', message: `This action requires the ${role} role` });
+    }
+  });
+
+  // Verification gate: no job visibility, acceptance or trip actions until an admin approves the driver.
+  // Looked up on every call so a revoked driver is cut off immediately.
+  app.decorate('requireVerifiedDriver', async (request: FastifyRequest, reply: FastifyReply) => {
+    if (!request.user) {
+      return reply.status(401).send({ error: 'Unauthorized', message: 'Bearer token required' });
+    }
+    if (!request.user.roles.includes('driver')) {
+      return reply.status(403).send({ error: 'Forbidden', message: 'This action requires the driver role' });
+    }
+    const record = await app.verifications.get(request.user.id);
+    const status = record?.status ?? 'not_submitted';
+    if (record && status === 'approved' && licenceExpired(record, app.now())) {
+      return reply.status(403).send({
+        error: 'DriverNotVerified',
+        message: 'Your driving licence has expired. Upload the renewed licence to take jobs again.',
+        verification_status: 'licence_expired',
+      });
+    }
+    if (status !== 'approved') {
+      return reply.status(403).send({
+        error: 'DriverNotVerified',
+        message: 'Your Aadhaar and driving licence must be approved by Atarashi before you can take jobs.',
+        verification_status: status,
+      });
     }
   });
 
@@ -157,6 +258,8 @@ export function buildApp(opts: AppOptions = {}) {
   app.register(walletWebhookRoutes);
   app.register(userRoutes);
   app.register(msg91Routes);
+  app.register(driverVerificationRoutes);
+  app.register(adminRoutes);
   app.register(legalRoutes);
 
   return app;

@@ -8,6 +8,7 @@
     "@msg91comm/sendotp-react-native": "3.1.0",
     "expo": "~58.0.22",
     "expo-constants": "~58.0.14",
+    "expo-contacts": "~58.0.12",
     "expo-dev-client": "~58.0.18",
     "expo-device": "~58.0.5",
     "expo-font": "~58.0.11",

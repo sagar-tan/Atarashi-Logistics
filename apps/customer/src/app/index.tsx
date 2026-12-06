@@ -1,6 +1,7 @@
-import type { Coordinates, VehicleType } from '@atarashi/domain';
+import type { Coordinates, ItemDetails, VehicleType } from '@atarashi/domain';
+import { PROHIBITED_ITEMS_POLICY_VERSION, WEIGHT_BAND_KG, parcelSizeForWeightBand } from '@atarashi/domain';
 import { Image } from 'expo-image';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/context/AuthContext';
 import {
@@ -19,7 +20,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Clock,
   Compass,
   CreditCard,
   Crosshair,
@@ -41,10 +41,9 @@ import {
   Truck,
   User,
   Wallet,
-  Warehouse,
   X,
 } from 'lucide-react-native';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Animated,
@@ -65,7 +64,6 @@ import { NeomorphCard } from '@/components/ui/neomorph-card';
 import { PillButton } from '@/components/ui/pill-button';
 import { PillTabs } from '@/components/ui/pill-tabs';
 import { LocationPickerModal } from '@/components/location-picker-modal';
-import { SlideToConfirm } from '@/components/slide-to-confirm';
 import { B2BGSTINModal } from '@/components/b2b-gstin-modal';
 import { MultiStopRouteCard, RouteStop } from '@/components/multi-stop-route-card';
 import { LoadingBufferPill } from '@/components/loading-buffer-pill';
@@ -74,6 +72,21 @@ import { BottomNavigationBar, CustomerNavigationTab } from '@/components/bottom-
 import { TactileCard } from '@/components/ui/tactile-card';
 import { TactileMap } from '@/components/ui/tactile-map';
 import { WalletTab } from '@/components/wallet-tab';
+import { StopDetailsCard, isStopPhoneValid, type StopDetails } from '@/components/stop-details-card';
+import { SavedPlacesTab } from '@/components/saved-places-tab';
+import { OrderHistoryTab } from '@/components/order-history-tab';
+import {
+  DEFAULT_ITEM_DETAILS,
+  GOODS_TYPE_LABEL,
+  ItemDetailsCard,
+  VALUE_BAND_LABEL,
+  WEIGHT_BAND_LABEL,
+} from '@/components/item-details-card';
+import { takeReorderDraft } from '@/lib/reorder';
+import { ReviewBookingSheet } from '@/components/review-booking-sheet';
+import { useSavedAddresses } from '@/hooks/use-saved-addresses';
+import { openSignIn } from '@/lib/post-auth';
+import { normalizeIndianPhone, type SavedAddress, type SavedAddressLabel } from '@/lib/saved-addresses';
 import { api } from '@/lib/api';
 import { theme } from '@/theme/theme';
 
@@ -232,10 +245,15 @@ export default function CustomerHomeScreen() {
   const [insuranceAddon, setInsuranceAddon] = useState(true);
 
   // Recipient / Booking Sheet State
-  const [receiverName, setReceiverName] = useState('Priya Patel');
-  const [receiverPhone, setReceiverPhone] = useState('+91 98123 45678');
-  const [receiverFloor, setReceiverFloor] = useState('Flat 402, Green Glen Heights');
-  const [specialNote, setSpecialNote] = useState('Leave with gate security if unreachable');
+  const [pickupDetails, setPickupDetails] = useState<StopDetails>({ name: '', phone: '', unit: '' });
+  const [dropDetails, setDropDetails] = useState<StopDetails>({ name: '', phone: '', unit: '' });
+  const receiverName = dropDetails.name;
+  const receiverPhone = dropDetails.phone;
+  const receiverFloor = dropDetails.unit;
+  const [specialNote, setSpecialNote] = useState('');
+  const [itemDetails, setItemDetails] = useState<ItemDetails>(DEFAULT_ITEM_DETAILS);
+  const [showReview, setShowReview] = useState(false);
+  const [resumeReviewAfterSignIn, setResumeReviewAfterSignIn] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('online');
 
   // Active Tracking Lifecycle State
@@ -290,6 +308,115 @@ export default function CustomerHomeScreen() {
 
   // Authenticated Context & Onboarding State
   const { session, user, onboardingStatus, signOut } = useAuth();
+  const savedAddressBook = useSavedAddresses();
+  const myName = onboardingStatus?.profile?.full_name ?? '';
+  const myPhone = normalizeIndianPhone(onboardingStatus?.profile?.phone ?? user?.phone ?? '') ?? '';
+
+  // The sender is usually the customer: prefill once their profile is known, never over typed values.
+  useEffect(() => {
+    if (!myPhone) return;
+    setPickupDetails((d) => (d.phone || d.name ? d : { ...d, name: myName, phone: myPhone }));
+  }, [myName, myPhone]);
+
+  // Back from sign-in (and onboarding) with a draft: reopen the review so the customer can confirm.
+  useEffect(() => {
+    if (resumeReviewAfterSignIn && session && onboardingStatus?.onboarding_completed) {
+      setResumeReviewAfterSignIn(false);
+      setNavTab('dispatch');
+      setCustomerState('booking_sheet');
+      setShowReview(true);
+    }
+  }, [resumeReviewAfterSignIn, session, onboardingStatus]);
+
+  // Sign-in closed without signing in: forget the pending review so a later sign-in elsewhere doesn't jump into it.
+  useFocusEffect(
+    useCallback(() => {
+      if (!session) setResumeReviewAfterSignIn(false);
+    }, [session])
+  );
+
+  // "Place order again" from an order's detail page: prefill route, contacts and vehicle, then show vehicles.
+  useFocusEffect(
+    useCallback(() => {
+      const order = takeReorderDraft();
+      if (!order) return;
+      setPickupAddress(order.pickup.address);
+      setPickupCoords(order.pickup.coordinates);
+      setDropoffAddress(order.dropoff.address);
+      setDropoffCoords(order.dropoff.coordinates);
+      setPickupDetails({ name: order.sender_name, phone: order.sender_phone, unit: order.pickup.unit ?? '' });
+      setDropDetails({ name: order.recipient_name, phone: order.recipient_phone, unit: order.dropoff.unit ?? '' });
+      if (order.item) setItemDetails(order.item);
+      setSpecialNote(order.driver_notes ?? '');
+      setSelectedVehicle(order.vehicle_type);
+      setServiceMode(order.vehicle_type === 'car' || order.vehicle_type === 'pickup' ? 'freight' : 'parcel');
+      setPaymentMethod(order.payment_method === 'cash' ? 'cod' : order.payment_method);
+      setNavTab('dispatch');
+      setCustomerState('explore_quote');
+      setDispatchStep('vehicles');
+    }, [])
+  );
+
+  const applySavedAddress = (target: 'pickup' | 'dropoff', saved: SavedAddress) => {
+    const coords = { latitude: saved.latitude, longitude: saved.longitude };
+    const details = (prev: StopDetails): StopDetails => ({
+      unit: saved.unit ?? '',
+      name: saved.contact_name ?? prev.name,
+      phone: saved.contact_phone ?? prev.phone,
+    });
+    if (target === 'pickup') {
+      setPickupAddress(saved.address);
+      setPickupCoords(coords);
+      setPickupDetails(details);
+    } else {
+      setDropoffAddress(saved.address);
+      setDropoffCoords(coords);
+      setDropDetails(details);
+    }
+  };
+
+  const saveStopAddress = async (target: 'pickup' | 'dropoff', label: SavedAddressLabel) => {
+    const d = target === 'pickup' ? pickupDetails : dropDetails;
+    await savedAddressBook.save({
+      label,
+      address: target === 'pickup' ? pickupAddress : dropoffAddress,
+      coordinates: target === 'pickup' ? pickupCoords : dropoffCoords,
+      unit: d.unit,
+      contactName: d.name,
+      contactPhone: d.phone,
+    });
+  };
+
+  /** Problems that stop the customer from reaching the review sheet. */
+  const bookingFormErrors = (): string[] => {
+    const errors: string[] = [];
+    if (!pickupDetails.name.trim()) errors.push('Add the sender name.');
+    if (!isStopPhoneValid(pickupDetails.phone)) errors.push('Add a valid sender mobile number.');
+    if (!dropDetails.name.trim()) errors.push('Add the receiver name.');
+    if (!isStopPhoneValid(dropDetails.phone)) errors.push('Add a valid receiver mobile number.');
+    return errors;
+  };
+
+  const handleOpenReview = () => {
+    const errors = bookingFormErrors();
+    if (errors.length > 0) {
+      Alert.alert('A few details missing', errors.join('\n'));
+      return;
+    }
+    setShowReview(true);
+  };
+
+  const handleConfirmReview = () => {
+    if (!session) {
+      // Keep the draft on this screen; sign-in opens on top and returns here.
+      setShowReview(false);
+      setResumeReviewAfterSignIn(true);
+      openSignIn();
+      return;
+    }
+    setShowReview(false);
+    handleBookDelivery();
+  };
 
   // Pulse Animation for Finding Driver
   const pulseAnim = useRef(new Animated.Value(0)).current;
@@ -353,6 +480,16 @@ export default function CustomerHomeScreen() {
 
   // Total trip fare
   const finalTotalPaise = baseFarePaise + helperFeePaise + insuranceFeePaise;
+
+  // A smaller vehicle can't take a heavier weight band: fall back to the heaviest band it carries.
+  useEffect(() => {
+    if (WEIGHT_BAND_KG[itemDetails.weight_band] > currentVehicleConfig.maxWeightKg) {
+      const fitting = (Object.keys(WEIGHT_BAND_KG) as ItemDetails['weight_band'][]).filter(
+        (b) => WEIGHT_BAND_KG[b] <= currentVehicleConfig.maxWeightKg
+      );
+      setItemDetails((d) => ({ ...d, weight_band: fitting[fitting.length - 1] ?? 'lt_1kg' }));
+    }
+  }, [currentVehicleConfig.maxWeightKg, itemDetails.weight_band]);
 
   // Address swap handler
   const handleSwapAddresses = () => {
@@ -443,19 +580,20 @@ export default function CustomerHomeScreen() {
     setCustomerState('finding_driver');
     try {
       const res = await api.createBooking({
-        customer_id: 'cust_blr_01',
+        pickup: { address: pickupAddress, coordinates: pickupCoords, unit: pickupDetails.unit.trim() || undefined },
+        dropoff: { address: dropoffAddress, coordinates: dropoffCoords, unit: dropDetails.unit.trim() || undefined },
         vehicle_type: selectedVehicle,
-        parcel_size: 'small',
-        weight_kg: 2.5,
-        pickup_address: pickupAddress,
-        pickup_coordinates: pickupCoords,
-        dropoff_address: dropoffAddress,
-        dropoff_coordinates: dropoffCoords,
-        recipient_name: receiverName,
-        recipient_phone: receiverPhone,
-        delivery_notes: specialNote,
+        parcel_size: parcelSizeForWeightBand(itemDetails.weight_band),
+        sender_name: pickupDetails.name.trim(),
+        sender_phone: normalizeIndianPhone(pickupDetails.phone) ?? pickupDetails.phone,
+        recipient_name: dropDetails.name.trim(),
+        recipient_phone: normalizeIndianPhone(dropDetails.phone) ?? dropDetails.phone,
         payment_method: paymentMethod === 'cod' ? 'cash' : paymentMethod,
-        fare_paise: finalTotalPaise,
+        driver_notes: specialNote.trim() || undefined,
+        item: itemDetails,
+        // Only reachable after the review sheet's checkbox is ticked.
+        prohibited_items_accepted: true,
+        prohibited_items_policy_version: PROHIBITED_ITEMS_POLICY_VERSION,
       });
       if (res.id) setActiveBookingId(res.id);
       if (res.pickup_otp) setActiveOtp(res.pickup_otp);
@@ -500,9 +638,13 @@ export default function CustomerHomeScreen() {
       <View style={styles.headerRightActions}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="User profile"
+          accessibilityLabel={session ? 'User profile' : 'Sign in'}
           style={styles.authProfilePill}
           onPress={() => {
+            if (!session) {
+              openSignIn();
+              return;
+            }
             const profile = onboardingStatus?.profile;
             const displayName = profile?.full_name || user?.phone || user?.email || 'Customer';
             const city = profile?.city || 'Bengaluru';
@@ -524,12 +666,12 @@ export default function CustomerHomeScreen() {
         >
           <User size={15} color={colors.textPrimary} />
           <Text style={styles.authProfileText}>
-            {onboardingStatus?.profile?.full_name?.split(' ')[0] ||
+            {!session ? 'Sign in' : onboardingStatus?.profile?.full_name?.split(' ')[0] ||
               user?.phone?.replace('+91', '') ||
               user?.email?.split('@')[0] ||
               'Account'}
           </Text>
-          <View style={styles.authStatusDot} />
+          {session ? <View style={styles.authStatusDot} /> : null}
         </Pressable>
 
         <Pressable
@@ -666,65 +808,43 @@ export default function CustomerHomeScreen() {
             </View>
           </NeomorphCard>
 
-          {/* Quick Saved Destinations */}
-          <View style={styles.savedSection}>
-            <Text style={styles.sectionHeadingSubtle}>RECENT DESTINATIONS</Text>
-            <View style={styles.savedPlacesRow}>
-              <TouchableOpacity
-                style={styles.savedPlaceTile}
-                activeOpacity={0.82}
-                onPress={() => {
-                  setDropoffAddress('Flat 402, Green Glen Heights, Koramangala 4th Block');
-                  setDropoffCoords({ latitude: 12.9352, longitude: 77.6245 });
-                  setDispatchStep('vehicles');
-                }}
-              >
-                <View style={styles.savedTileIcon}>
-                  <Home size={14} color={colors.primaryDark} />
-                </View>
-                <View style={styles.savedTileCopy}>
-                  <Text style={styles.savedTileTitle}>Home</Text>
-                  <Text style={styles.savedTileSub} numberOfLines={1}>Koramangala</Text>
-                </View>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.savedPlaceTile}
-                activeOpacity={0.82}
-                onPress={() => {
-                  setDropoffAddress('WeWork Galaxy, 43 Residency Rd, Shanthala Nagar');
-                  setDropoffCoords({ latitude: 12.9716, longitude: 77.5946 });
-                  setDispatchStep('vehicles');
-                }}
-              >
-                <View style={styles.savedTileIcon}>
-                  <Building2 size={14} color={colors.primaryDark} />
-                </View>
-                <View style={styles.savedTileCopy}>
-                  <Text style={styles.savedTileTitle}>Office</Text>
-                  <Text style={styles.savedTileSub} numberOfLines={1}>Residency Rd</Text>
-                </View>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.savedPlaceTile}
-                activeOpacity={0.82}
-                onPress={() => {
-                  setDropoffAddress('Atarashi Logistics Peenya Hub, Industrial Area');
-                  setDropoffCoords({ latitude: 13.0285, longitude: 77.5197 });
-                  setDispatchStep('vehicles');
-                }}
-              >
-                <View style={styles.savedTileIcon}>
-                  <Package size={14} color={colors.primaryDark} />
-                </View>
-                <View style={styles.savedTileCopy}>
-                  <Text style={styles.savedTileTitle}>Warehouse</Text>
-                  <Text style={styles.savedTileSub} numberOfLines={1}>Peenya</Text>
-                </View>
-              </TouchableOpacity>
+          {/* Quick Saved Destinations (the customer's own address book) */}
+          {savedAddressBook.addresses.length > 0 ? (
+            <View style={styles.savedSection}>
+              <Text style={styles.sectionHeadingSubtle}>SAVED ADDRESSES</Text>
+              <View style={styles.savedPlacesRow}>
+                {savedAddressBook.addresses.slice(0, 3).map((saved) => (
+                  <TouchableOpacity
+                    key={saved.id}
+                    style={styles.savedPlaceTile}
+                    activeOpacity={0.82}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Deliver to ${saved.label}: ${saved.address}`}
+                    onPress={() => {
+                      applySavedAddress('dropoff', saved);
+                      setDispatchStep('vehicles');
+                    }}
+                  >
+                    <View style={styles.savedTileIcon}>
+                      {saved.label === 'Home' ? (
+                        <Home size={14} color={colors.primaryDark} />
+                      ) : saved.label === 'Shop' ? (
+                        <Building2 size={14} color={colors.primaryDark} />
+                      ) : (
+                        <MapPin size={14} color={colors.primaryDark} />
+                      )}
+                    </View>
+                    <View style={styles.savedTileCopy}>
+                      <Text style={styles.savedTileTitle}>{saved.label}</Text>
+                      <Text style={styles.savedTileSub} numberOfLines={1}>
+                        {saved.address.split(',')[0]}
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+                ))}
+              </View>
             </View>
-          </View>
+          ) : null}
 
           {/* Trust Assurance Banner */}
           <View style={styles.trustBanner}>
@@ -1038,80 +1158,37 @@ export default function CustomerHomeScreen() {
   // Render: Overview Tab: Saved Places
   // ==========================================
   const renderSavedPlacesTab = () => (
-    <View style={styles.tabContentContainer}>
-      <Text style={styles.sectionTitle}>Frequently Used Places</Text>
-      <Text style={styles.sectionSubtitle}>Tap to auto-fill delivery route</Text>
-
-      <NeomorphCard
-        style={styles.placeItem}
-        onPress={() => {
-          setDropoffAddress('Flat 402, Green Glen Heights, Koramangala');
-          setNavTab('dispatch');
-          Alert.alert('Address Set', 'Set Home as dropoff destination!');
-        }}
-      >
-        <View style={styles.placeIconBox}>
-          <Home size={20} color={colors.primaryDark} />
-        </View>
-        <View style={styles.placeCopy}>
-          <Text style={styles.placeTitle}>Home</Text>
-          <Text style={styles.placeAddress}>Flat 402, Green Glen Heights, Koramangala 4th Block</Text>
-        </View>
-        <ArrowRight size={18} color={colors.textMuted} />
-      </NeomorphCard>
-
-      <NeomorphCard
-        style={styles.placeItem}
-        onPress={() => {
-          setPickupAddress('WeWork Galaxy, 43 Residency Rd, Shanthala Nagar');
-          setNavTab('dispatch');
-          Alert.alert('Address Set', 'Set Work as pickup point!');
-        }}
-      >
-        <View style={styles.placeIconBox}>
-          <Building2 size={20} color={colors.primaryDark} />
-        </View>
-        <View style={styles.placeCopy}>
-          <Text style={styles.placeTitle}>Work / Office</Text>
-          <Text style={styles.placeAddress}>WeWork Galaxy, 43 Residency Rd, Shanthala Nagar</Text>
-        </View>
-        <ArrowRight size={18} color={colors.textMuted} />
-      </NeomorphCard>
-
-      <NeomorphCard
-        style={styles.placeItem}
-        onPress={() => {
-          setPickupAddress('Atarashi Hub 3, 100ft Road, Indiranagar');
-          setNavTab('dispatch');
-          Alert.alert('Address Set', 'Set Warehouse as pickup point!');
-        }}
-      >
-        <View style={styles.placeIconBox}>
-          <Warehouse size={20} color={colors.primaryDark} />
-        </View>
-        <View style={styles.placeCopy}>
-          <Text style={styles.placeTitle}>Central Fulfillment Warehouse</Text>
-          <Text style={styles.placeAddress}>Atarashi Hub 3, 100ft Road, Indiranagar</Text>
-        </View>
-        <ArrowRight size={18} color={colors.textMuted} />
-      </NeomorphCard>
-
-      <PillButton
-        title="Add New Place"
-        variant="outline"
-        size="md"
-        icon={<Plus size={16} color={colors.textPrimary} />}
-        iconPosition="left"
-        style={styles.addPlaceButton}
-        onPress={() => Alert.alert('Add Place', 'Map place picker will open here.')}
-      />
-    </View>
+    <SavedPlacesTab
+      signedIn={savedAddressBook.signedIn}
+      addresses={savedAddressBook.addresses}
+      loading={savedAddressBook.loading}
+      error={savedAddressBook.error}
+      onRetry={savedAddressBook.refresh}
+      onDelete={savedAddressBook.remove}
+      onSignIn={openSignIn}
+      onUse={(saved, as) => {
+        applySavedAddress(as, saved);
+        setNavTab('dispatch');
+        setCustomerState('explore_quote');
+        setDispatchStep('vehicles');
+      }}
+    />
   );
 
   // ==========================================
   // Render: Overview Tab: Wallet & Passes
   // ==========================================
-  const renderWalletPassesTab = () => <WalletTab />;
+  const renderWalletPassesTab = () =>
+    session ? (
+      <WalletTab />
+    ) : (
+      <NeomorphCard style={styles.formCard}>
+        <Text style={styles.formSectionTitle}>WALLET</Text>
+        <Text style={styles.sectionSubtitle}>Sign in to see your wallet balance and history.</Text>
+        <View style={styles.fieldSpacer} />
+        <PillButton title="Sign in" variant="dark" size="sm" onPress={openSignIn} />
+      </NeomorphCard>
+    );
 
   // ==========================================
   // Render: Activity & Order History Tab
@@ -1121,149 +1198,7 @@ export default function CustomerHomeScreen() {
       return renderActiveTracking();
     }
 
-    return (
-      <View style={styles.tabContentContainer}>
-        <View style={styles.sectionHeaderRow}>
-          <Text style={styles.sectionTitle}>Shipments & Activity</Text>
-          <Text style={styles.sectionSubtitle}>Real-time delivery history</Text>
-        </View>
-
-        {/* Live Tracking Cockpit Simulator Trigger Card */}
-        <NeomorphCard style={styles.activityHeroCard}>
-          <View style={styles.activityHeroRow}>
-            <View style={styles.activityIconBox}>
-              <Clock size={20} color={colors.dark} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.activityHeroTitle}>Live Delivery Cockpit</Text>
-              <Text style={styles.activityHeroSubtitle}>
-                Inspect active courier telemetry, pickup OTP & real-time progress.
-              </Text>
-            </View>
-          </View>
-          <View style={styles.activityHeroActions}>
-            <PillButton
-              title="Launch Live Tracking Cockpit"
-              variant="dark"
-              size="sm"
-              icon={<ArrowRight size={15} color={colors.onDark} />}
-              onPress={() => {
-                setCustomerState('active_tracking');
-                setNavTab('activity');
-              }}
-            />
-          </View>
-        </NeomorphCard>
-
-        {/* Completed Deliveries Header */}
-        <View style={[styles.sectionHeaderRow, { marginTop: spacing.lg }]}>
-          <Text style={styles.sectionTitle}>Completed Orders</Text>
-          <Text style={styles.sectionSubtitle}>Recent Deliveries</Text>
-        </View>
-
-        {/* Delivery Item 1 */}
-        <NeomorphCard style={styles.historyCard}>
-          <View style={styles.historyCardHeader}>
-            <View style={styles.historyVehicleBadge}>
-              <Bike size={14} color={colors.dark} />
-              <Text style={styles.historyVehicleText}>Bike Express • #AT-84920</Text>
-            </View>
-            <View style={styles.historyStatusPill}>
-              <Check size={11} color={colors.dark} strokeWidth={3} />
-              <Text style={styles.historyStatusText}>DELIVERED</Text>
-            </View>
-          </View>
-
-          <View style={styles.historyRouteBlock}>
-            <View style={styles.historyRouteRow}>
-              <View style={styles.historyDotPickup} />
-              <Text style={styles.historyAddressText} numberOfLines={1}>
-                Indiranagar 100ft Road, Bengaluru
-              </Text>
-            </View>
-            <View style={styles.historyRouteConnector} />
-            <View style={styles.historyRouteRow}>
-              <View style={styles.historyDotDrop} />
-              <Text style={styles.historyAddressText} numberOfLines={1}>
-                Koramangala 4th Block, Bengaluru
-              </Text>
-            </View>
-          </View>
-
-          <View style={styles.historyFooter}>
-            <View>
-              <Text style={styles.historyFareLabel}>TOTAL PAID</Text>
-              <Text style={styles.historyFareValue}>₹ 200.00</Text>
-            </View>
-            <TouchableOpacity
-              style={styles.invoiceBtn}
-              onPress={() =>
-                Alert.alert(
-                  'Digital Tax Invoice',
-                  'Invoice for #AT-84920 downloaded.\nAmount: ₹ 200.00 (Incl. 18% GST ₹30.51)'
-                )
-              }
-              accessibilityRole="button"
-              accessibilityLabel="Download tax invoice"
-            >
-              <FileText size={13} color={colors.dark} />
-              <Text style={styles.invoiceBtnText}>Tax Invoice</Text>
-            </TouchableOpacity>
-          </View>
-        </NeomorphCard>
-
-        {/* Delivery Item 2 */}
-        <NeomorphCard style={styles.historyCard}>
-          <View style={styles.historyCardHeader}>
-            <View style={styles.historyVehicleBadge}>
-              <Package size={14} color={colors.dark} />
-              <Text style={styles.historyVehicleText}>Auto Freight • #AT-78190</Text>
-            </View>
-            <View style={styles.historyStatusPill}>
-              <Check size={11} color={colors.dark} strokeWidth={3} />
-              <Text style={styles.historyStatusText}>DELIVERED</Text>
-            </View>
-          </View>
-
-          <View style={styles.historyRouteBlock}>
-            <View style={styles.historyRouteRow}>
-              <View style={styles.historyDotPickup} />
-              <Text style={styles.historyAddressText} numberOfLines={1}>
-                HSR Layout Sector 2, Bengaluru
-              </Text>
-            </View>
-            <View style={styles.historyRouteConnector} />
-            <View style={styles.historyRouteRow}>
-              <View style={styles.historyDotDrop} />
-              <Text style={styles.historyAddressText} numberOfLines={1}>
-                Bellandur Outer Ring Road, Bengaluru
-              </Text>
-            </View>
-          </View>
-
-          <View style={styles.historyFooter}>
-            <View>
-              <Text style={styles.historyFareLabel}>TOTAL PAID</Text>
-              <Text style={styles.historyFareValue}>₹ 240.00</Text>
-            </View>
-            <TouchableOpacity
-              style={styles.invoiceBtn}
-              onPress={() =>
-                Alert.alert(
-                  'Digital Tax Invoice',
-                  'Invoice for #AT-78190 downloaded.\nAmount: ₹ 240.00 (Incl. 18% GST ₹36.61)'
-                )
-              }
-              accessibilityRole="button"
-              accessibilityLabel="Download tax invoice"
-            >
-              <FileText size={13} color={colors.dark} />
-              <Text style={styles.invoiceBtnText}>Tax Invoice</Text>
-            </TouchableOpacity>
-          </View>
-        </NeomorphCard>
-      </View>
-    );
+    return <OrderHistoryTab signedIn={Boolean(session)} onSignIn={openSignIn} />;
   };
 
   // ==========================================
@@ -1289,46 +1224,43 @@ export default function CustomerHomeScreen() {
         </View>
       </View>
 
-      {/* Receiver Details Card */}
+      <StopDetailsCard
+        role="pickup"
+        address={pickupAddress}
+        details={pickupDetails}
+        onChange={setPickupDetails}
+        savedAddresses={savedAddressBook.addresses}
+        onApplySaved={(saved) => applySavedAddress('pickup', saved)}
+        onSaveAddress={session ? (label) => saveStopAddress('pickup', label) : undefined}
+        myName={myName}
+        myPhone={myPhone}
+      />
+
+      <StopDetailsCard
+        role="dropoff"
+        address={dropoffAddress}
+        details={dropDetails}
+        onChange={setDropDetails}
+        savedAddresses={savedAddressBook.addresses}
+        onApplySaved={(saved) => applySavedAddress('dropoff', saved)}
+        onSaveAddress={session ? (label) => saveStopAddress('dropoff', label) : undefined}
+      />
+
+      <ItemDetailsCard
+        value={itemDetails}
+        onChange={setItemDetails}
+        maxWeightKg={currentVehicleConfig.maxWeightKg}
+      />
+
       <NeomorphCard style={styles.formCard}>
-        <Text style={styles.formSectionTitle}>RECIPIENT CONTACT</Text>
-
+        <Text style={styles.formSectionTitle}>NOTE TO DRIVER</Text>
         <Input
-          label="Recipient Full Name"
-          value={receiverName}
-          onChangeText={setReceiverName}
-          placeholder="e.g. Priya Patel"
-          prefix={<User size={16} color={colors.textMuted} />}
-        />
-
-        <View style={styles.fieldSpacer} />
-
-        <Input
-          label="Contact Mobile Number"
-          value={receiverPhone}
-          onChangeText={setReceiverPhone}
-          placeholder="+91 98000 00000"
-          keyboardType="phone-pad"
-          prefix={<Phone size={16} color={colors.textMuted} />}
-        />
-
-        <View style={styles.fieldSpacer} />
-
-        <Input
-          label="House / Floor / Landmark"
-          value={receiverFloor}
-          onChangeText={setReceiverFloor}
-          placeholder="Flat 402, Green Glen Heights"
-          prefix={<MapPin size={16} color={colors.textMuted} />}
-        />
-
-        <View style={styles.fieldSpacer} />
-
-        <Input
-          label="Special Delivery Note (Optional)"
           value={specialNote}
           onChangeText={setSpecialNote}
-          placeholder="e.g. Leave with gate security if unreachable"
+          placeholder="e.g. Call before reaching, use the service lift"
+          maxLength={500}
+          multiline
+          helperText={`${specialNote.length}/500`}
           prefix={<FileText size={16} color={colors.textMuted} />}
         />
       </NeomorphCard>
@@ -1484,10 +1416,12 @@ export default function CustomerHomeScreen() {
 
       {/* Slide to Confirm Booking CTA */}
       <View style={styles.slideConfirmContainer}>
-        <SlideToConfirm
-          text={`Slide to Book • ${formatPaise(finalTotalPaise)}`}
-          confirmedText="Dispatching Courier..."
-          onConfirm={handleBookDelivery}
+        <PillButton
+          title={`Review booking • ${formatPaise(finalTotalPaise)}`}
+          variant="dark"
+          size="lg"
+          icon={<ArrowRight size={17} color={colors.onDark} />}
+          onPress={handleOpenReview}
         />
       </View>
     </View>
@@ -2275,6 +2209,39 @@ export default function CustomerHomeScreen() {
           activeOrderCount={customerState === 'active_tracking' ? 1 : 0}
         />
       )}
+
+      {/* Review before booking, with the prohibited-items confirmation */}
+      <ReviewBookingSheet
+        visible={showReview}
+        onClose={() => setShowReview(false)}
+        pickup={{ address: pickupAddress, ...pickupDetails }}
+        dropoff={{ address: dropoffAddress, ...dropDetails }}
+        rows={[
+          { label: 'Vehicle', value: currentVehicleConfig.title },
+          { label: 'Distance', value: `${distanceKm} km · ~${travelMins} min` },
+          { label: 'Item', value: GOODS_TYPE_LABEL[itemDetails.goods_type] },
+          { label: 'Value of goods', value: VALUE_BAND_LABEL[itemDetails.value_band] },
+          { label: 'Weight', value: WEIGHT_BAND_LABEL[itemDetails.weight_band] },
+          ...(itemDetails.upright || itemDetails.fragile
+            ? [
+                {
+                  label: 'Handling',
+                  value: [itemDetails.upright && 'Keep upright', itemDetails.fragile && 'Fragile']
+                    .filter(Boolean)
+                    .join(', '),
+                },
+              ]
+            : []),
+          ...(specialNote.trim() ? [{ label: 'Note to driver', value: specialNote.trim() }] : []),
+          {
+            label: 'Payment',
+            value: paymentMethod === 'cod' ? 'Cash' : paymentMethod === 'wallet' ? 'Atarashi Wallet' : 'Online',
+          },
+        ]}
+        fareLabel={formatPaise(finalTotalPaise)}
+        signedIn={Boolean(session)}
+        onConfirm={handleConfirmReview}
+      />
 
       {/* Overlay Modals */}
       {renderChatModal()}
