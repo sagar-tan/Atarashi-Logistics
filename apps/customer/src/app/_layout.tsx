@@ -3,6 +3,7 @@ import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-nativ
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { Package } from 'lucide-react-native';
+import { goHome } from '@/lib/post-auth';
 
 function AuthRouteGate() {
   const { session, isLoading, onboardingStatus } = useAuth();
@@ -15,25 +16,23 @@ function AuthRouteGate() {
     const currentSegment = segments[0] as string | undefined;
 
     if (!session) {
-      // 1. Mandatory Login Gate: Unauthenticated users MUST be on /auth
-      if (currentSegment !== 'auth') {
-        router.replace('/auth');
+      // Browsing is open: home and fare quotes work signed out. Login is asked for only when booking.
+      // Onboarding needs an account, so a signed-out user there goes home.
+      if (currentSegment === 'onboarding') {
+        router.replace('/');
       }
-    } else {
-      // 2. User is authenticated
-      const isOnboarded = onboardingStatus?.onboarding_completed;
+      return;
+    }
 
-      if (!isOnboarded) {
-        // User has not finished onboarding -> Gate to /onboarding
-        if (currentSegment !== 'onboarding') {
-          router.replace('/onboarding' as any);
-        }
-      } else {
-        // User is onboarded -> Gate away from auth or onboarding to Home /
-        if (currentSegment === 'auth' || currentSegment === 'onboarding') {
-          router.replace('/');
-        }
+    const isOnboarded = onboardingStatus?.onboarding_completed;
+    if (!isOnboarded) {
+      // Signed in but not onboarded -> finish onboarding first.
+      if (currentSegment !== 'onboarding') {
+        router.replace('/onboarding' as any);
       }
+    } else if (currentSegment === 'auth' || currentSegment === 'onboarding') {
+      // Back to the home screen underneath, so a booking draft is kept.
+      goHome();
     }
   }, [session, isLoading, onboardingStatus, segments, router]);
 

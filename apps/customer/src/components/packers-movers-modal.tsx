@@ -12,16 +12,23 @@
  * - Strictly ZERO glassmorphism.
  *
  * Strict Financial Invariant:
- * - All monetary values stored and computed as integer PAISE (100 paise = ₹1.00).
+ * - All monetary values are integer PAISE (100 paise = ₹1.00).
+ * - Prices come from the API (/v1/moves/options and /v1/moves/estimate). This screen never computes a fare.
+ *   Submitting creates a real move request; ops then send the final quote.
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  moveItemCatalog,
+  type MoveAccess,
+  type MoveEstimate,
+  type MoveEstimateInput,
+  type MoveOptions,
+  type MovePaymentMethod,
+} from '@atarashi/domain';
 import {
   ActivityIndicator,
-  Animated,
-  Dimensions,
   Modal,
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -33,7 +40,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Armchair,
   ArrowLeft,
-  ArrowRight,
   Bed,
   Boxes,
   Building,
@@ -59,17 +65,16 @@ import {
   X,
 } from 'lucide-react-native';
 
-import { SlideToConfirm } from '@/components/slide-to-confirm';
+import { movesApi, type MoveView } from '@/lib/api';
 import { theme } from '@/theme/theme';
 
 const { colors, radius, shadows } = theme;
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
 // ==========================================
 // TYPES & INTERFACES
 // ==========================================
 
-export type BuildingAccessibility = 'lift' | 'no_lift' | 'ground_floor';
+export type BuildingAccessibility = MoveAccess;
 
 export type FloorOption =
   | 'Ground Floor'
@@ -104,289 +109,30 @@ export interface SelectedItemSummary {
   weightKg: number;
 }
 
-export interface PackersMoversBookingDetails {
-  serviceType: 'packers_and_movers';
-  bookingId: string;
-  createdAt: string;
-  pickup: {
-    address: string;
-    floor: FloorOption;
-    accessibility: BuildingAccessibility;
-  };
-  drop: {
-    address: string;
-    floor: FloorOption;
-    accessibility: BuildingAccessibility;
-  };
-  items: SelectedItemSummary[];
-  totalItemsCount: number;
-  totalWeightKg: number;
-  schedule: {
-    date: string;
-    dateLabel: string;
-    timeOfDay: TimeOfDay;
-    timeSlot: string;
-  };
-  packingOption: PackingOption;
-  packingCostPaise: number;
-  unpackingAddon: boolean;
-  unpackingCostPaise: number;
-  dismantlingAddon: boolean;
-  dismantlingCostPaise: number;
-  baseFarePaise: number;
-  itemVolumeSurchargePaise: number;
-  stairSurchargePaise: number;
-  totalFarePaise: number;
-  totalFareRupees: number;
-}
-
 export interface PackersMoversModalProps {
   visible: boolean;
   onClose: () => void;
   pickupAddress: string;
   dropAddress: string;
-  onBookingConfirmed: (details: PackersMoversBookingDetails) => void;
+  /** Called with the move request the API created (status 'requested'). */
+  onBookingConfirmed: (move: MoveView) => void;
 }
 
 // ==========================================
 // STATIC CATALOG & CONFIGURATION
 // ==========================================
 
-export const SHIFTING_CATALOG: CatalogItem[] = [
-  // Hall (10 items)
-  {
-    id: 'h_sofa_1',
-    name: 'Single seater sofa',
-    category: 'hall',
-    subtitle: 'Armchair / single lounge chair',
-    weightKg: 20,
-  },
-  {
-    id: 'h_sofa_2',
-    name: '2 seater sofa',
-    category: 'hall',
-    subtitle: 'Standard loveseat couch',
-    weightKg: 40,
-  },
-  {
-    id: 'h_sofa_3',
-    name: '3 seater sofa',
-    category: 'hall',
-    subtitle: 'Full-length living room sofa',
-    weightKg: 65,
-    tag: 'Bulky',
-  },
-  {
-    id: 'h_recliner',
-    name: 'Recliner',
-    category: 'hall',
-    subtitle: 'Single plush motorized/manual recliner',
-    weightKg: 45,
-  },
-  {
-    id: 'h_chairs',
-    name: 'Chairs',
-    category: 'hall',
-    subtitle: 'Dining or accent chairs (per piece)',
-    weightKg: 7,
-  },
-  {
-    id: 'h_center_table',
-    name: 'Center Table',
-    category: 'hall',
-    subtitle: 'Coffee table with glass/wood surface',
-    weightKg: 18,
-    isFragile: true,
-  },
-  {
-    id: 'h_dining_table',
-    name: 'Dining Table',
-    category: 'hall',
-    subtitle: '4 to 6 seater dining table',
-    weightKg: 50,
-    needsDismantling: true,
-    tag: 'Dismantle',
-  },
-  {
-    id: 'h_tv',
-    name: 'TV/Monitor',
-    category: 'hall',
-    subtitle: 'Flat screen TV/Monitor (32" - 65")',
-    weightKg: 16,
-    isFragile: true,
-    tag: 'Fragile',
-  },
-  {
-    id: 'h_cabinet',
-    name: 'Cabinet',
-    category: 'hall',
-    subtitle: 'Bookshelf / TV display cabinet',
-    weightKg: 40,
-  },
-  {
-    id: 'h_mandir',
-    name: 'Mandir',
-    category: 'hall',
-    subtitle: 'Pooja wooden or marble mandir',
-    weightKg: 22,
-    isFragile: true,
-    tag: 'Sacred & Fragile',
-  },
-
-  // Bedroom (6 items)
-  {
-    id: 'b_king_bed',
-    name: 'King Bed',
-    category: 'bedroom',
-    subtitle: 'King size bed frame & headboard',
-    weightKg: 80,
-    needsDismantling: true,
-    tag: 'Dismantle',
-  },
-  {
-    id: 'b_queen_bed',
-    name: 'Queen Bed',
-    category: 'bedroom',
-    subtitle: 'Queen size bed frame & storage box',
-    weightKg: 65,
-    needsDismantling: true,
-    tag: 'Dismantle',
-  },
-  {
-    id: 'b_mattress',
-    name: 'Mattress',
-    category: 'bedroom',
-    subtitle: 'Single or double comfort mattress',
-    weightKg: 25,
-  },
-  {
-    id: 'b_wardrobe',
-    name: 'Wardrobe',
-    category: 'bedroom',
-    subtitle: '2 or 3 door wooden/steel almirah',
-    weightKg: 85,
-    needsDismantling: true,
-    tag: 'Heavy',
-  },
-  {
-    id: 'b_ac',
-    name: 'AC',
-    category: 'bedroom',
-    subtitle: 'Indoor split / window AC unit',
-    weightKg: 40,
-    isFragile: true,
-  },
-  {
-    id: 'b_dressing_table',
-    name: 'Dressing Table',
-    category: 'bedroom',
-    subtitle: 'Vanity mirror unit with storage',
-    weightKg: 35,
-    isFragile: true,
-    tag: 'Fragile',
-  },
-
-  // Kitchen (5 items)
-  {
-    id: 'k_refrigerator',
-    name: 'Refrigerator',
-    category: 'kitchen',
-    subtitle: 'Single or double door fridge',
-    weightKg: 60,
-    isFragile: true,
-    tag: 'Heavy Appliance',
-  },
-  {
-    id: 'k_washing_machine',
-    name: 'Washing Machine',
-    category: 'kitchen',
-    subtitle: 'Top or front load washer',
-    weightKg: 55,
-    tag: 'Heavy Appliance',
-  },
-  {
-    id: 'k_microwave',
-    name: 'Microwave',
-    category: 'kitchen',
-    subtitle: 'Countertop microwave / OTG oven',
-    weightKg: 15,
-    isFragile: true,
-  },
-  {
-    id: 'k_gas_stove',
-    name: 'Gas Stove',
-    category: 'kitchen',
-    subtitle: '2, 3 or 4 burner cooktop',
-    weightKg: 9,
-    isFragile: true,
-  },
-  {
-    id: 'k_kitchen_boxes',
-    name: 'Kitchen Box Cartons',
-    category: 'kitchen',
-    subtitle: 'Packed crockery, utensils & jars',
-    weightKg: 14,
-  },
-
-  // Others (8 items)
-  {
-    id: 'o_study_table',
-    name: 'Study Table / Desk',
-    category: 'others',
-    subtitle: 'Computer desk or study table',
-    weightKg: 24,
-  },
-  {
-    id: 'o_office_chair',
-    name: 'Office Chair',
-    category: 'others',
-    subtitle: 'Ergonomic swivel work chair',
-    weightKg: 15,
-  },
-  {
-    id: 'o_shoe_rack',
-    name: 'Shoe Rack',
-    category: 'others',
-    subtitle: 'Wooden / metal shoe cabinet',
-    weightKg: 14,
-  },
-  {
-    id: 'o_storage_box',
-    name: 'Storage Box / Carton',
-    category: 'others',
-    subtitle: 'General shifting corrugated box',
-    weightKg: 15,
-  },
-  {
-    id: 'o_luggage',
-    name: 'Luggage / Suitcase',
-    category: 'others',
-    subtitle: 'Large luggage bag or trunk',
-    weightKg: 18,
-  },
-  {
-    id: 'o_bicycle',
-    name: 'Bicycle',
-    category: 'others',
-    subtitle: 'Adult or kids bicycle',
-    weightKg: 14,
-  },
-  {
-    id: 'o_water_purifier',
-    name: 'Water Purifier (RO)',
-    category: 'others',
-    subtitle: 'Wall mounted RO drinking unit',
-    weightKg: 10,
-    isFragile: true,
-  },
-  {
-    id: 'o_clothes_stand',
-    name: 'Clothes Drying Stand',
-    category: 'others',
-    subtitle: 'Foldable steel cloth drying rack',
-    weightKg: 6,
-  },
-];
+/** Item list shared with the API, which accepts only these ids. */
+export const SHIFTING_CATALOG: CatalogItem[] = moveItemCatalog.map((i) => ({
+  id: i.id,
+  name: i.name,
+  category: i.category,
+  subtitle: i.subtitle,
+  tag: i.tag,
+  weightKg: i.weight_kg,
+  isFragile: i.fragile,
+  needsDismantling: i.needs_dismantling,
+}));
 
 const FLOOR_OPTIONS: FloorOption[] = [
   'Ground Floor',
@@ -397,97 +143,92 @@ const FLOOR_OPTIONS: FloorOption[] = [
   '5th+ Floor',
 ];
 
-const TIME_SLOTS: Record<TimeOfDay, Array<{ id: string; label: string; badge?: string }>> = {
-  morning: [
-    { id: 'm1', label: '8:00 AM - 9:00 AM', badge: 'Fast filling' },
-    { id: 'm2', label: '9:00 AM - 10:00 AM', badge: 'Popular' },
-    { id: 'm3', label: '10:00 AM - 11:00 AM', badge: 'Available' },
-    { id: 'm4', label: '11:00 AM - 12:00 PM', badge: 'Available' },
-  ],
-  afternoon: [
-    { id: 'a1', label: '12:00 PM - 1:00 PM', badge: 'Available' },
-    { id: 'a2', label: '1:00 PM - 2:00 PM', badge: 'Available' },
-    { id: 'a3', label: '2:00 PM - 3:00 PM', badge: 'Available' },
-    { id: 'a4', label: '3:00 PM - 4:00 PM', badge: 'Available' },
-  ],
-  evening: [
-    { id: 'e1', label: '4:00 PM - 5:00 PM', badge: 'Available' },
-    { id: 'e2', label: '5:00 PM - 6:00 PM', badge: 'Popular' },
-    { id: 'e3', label: '6:00 PM - 7:00 PM', badge: 'Available' },
-  ],
+/** Floor chip -> the number the API expects (0 = ground, 5 = 5th or above). */
+const floorNumber = (f: FloorOption) => FLOOR_OPTIONS.indexOf(f);
+
+/** One-hour pickup slots by start hour (IST). Which ones are open on a date comes from the API. */
+const TIME_SLOTS: Record<TimeOfDay, number[]> = {
+  morning: [8, 9, 10, 11],
+  afternoon: [12, 13, 14, 15],
+  evening: [16, 17, 18],
 };
 
-const FAQS = [
-  {
-    question: 'How is the shifting fare calculated?',
-    answer:
-      'The fare is determined by distance, inventory volume/weight, floor level, and elevator accessibility. Multi-layer bubble packing and unpacking can be optionally selected. All rates are 100% transparent with zero hidden fees.',
-  },
-  {
-    question: 'What is included in Superior Multi-Layer packing (₹499)?',
-    answer:
-      'Superior packing uses high-grade bubble wrap for electronics, heavy 3-ply corrugated sheets for wooden furniture, foam edge protectors, and waterproof stretch film to guarantee 100% damage-free transit.',
-  },
-  {
-    question: 'What if my apartment does not have a lift?',
-    answer:
-      'If there is no elevator and goods need to be manually carried up or down stairs above the ground floor, a nominal stair-carry assistance surcharge (₹150) is included to compensate our ground crew.',
-  },
-  {
-    question: 'Can I reschedule or cancel my booking?',
-    answer:
-      'Yes, you can reschedule or cancel for free up to 4 hours before your scheduled time slot directly from the app or by calling our shifting coordinator.',
-  },
-  {
-    question: 'When do I need to pay for shifting?',
-    answer:
-      'You pay zero upfront advance. Full payment is made only after your goods are safely placed in your new house. You can pay via UPI, Card, or Cash.',
-  },
-];
+const hourLabel = (h: number) => `${((h + 11) % 12) + 1}:00 ${h < 12 ? 'AM' : 'PM'}`;
+const slotLabel = (h: number) => `${hourLabel(h)} - ${hourLabel(h + 1)}`;
+const rupees = (paise: number) => `₹${Math.round(paise / 100).toLocaleString('en-IN')}`;
 
-// Helper: generate next 5 schedule dates with dynamic base pricing (in paise)
-function generateUpcomingDates() {
-  const dates = [];
-  const now = new Date();
-  const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  const monthNames = [
-    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+const MIN_ADDRESS_LENGTH = 10;
+
+function buildFaqs(opts: MoveOptions | null) {
+  const packing = opts ? rupees(opts.addons.packing_superior_paise) : 'a fixed fee';
+  const stair = opts ? rupees(opts.stair_per_floor_paise) : 'a fixed fee';
+  const cancelHours = opts?.free_cancel_hours ?? 24;
+  const share = opts ? `${opts.booking_amount_bps / 100}%` : 'a small share';
+  const min = opts ? rupees(opts.booking_amount_min_paise) : '';
+  const max = opts ? rupees(opts.booking_amount_max_paise) : '';
+  return [
+    {
+      question: 'How is the shifting price worked out?',
+      answer:
+        'The app shows an estimate from the date, the number of items, floors without a lift and the services you pick. Our team then reviews your request and sends the final quote. You only pay once you accept that quote.',
+    },
+    {
+      question: `What is included in Superior Multi-Layer packing (${packing})?`,
+      answer:
+        'Bubble wrap for electronics, 3-ply corrugated sheets for wooden furniture, foam edge protectors and stretch film.',
+    },
+    {
+      question: 'What if my building does not have a lift?',
+      answer: `Items carried by stairs cost ${stair} per floor, at each end without a lift. For buildings taller than 5 floors our team adjusts the quote.`,
+    },
+    {
+      question: 'Is there a booking amount?',
+      answer: opts && opts.booking_amount_max_paise === 0
+        ? 'No booking amount is needed right now. You pay after the move.'
+        : opts
+        ? `Yes. When you accept the final quote, a booking amount of ${share} of the quote (between ${min} and ${max}) is paid from your Atarashi wallet. It counts towards your bill, and the rest is paid after the move.`
+        : 'Yes. When you accept the final quote, a small booking amount is paid from your Atarashi wallet. It counts towards your bill, and the rest is paid after the move.',
+    },
+    {
+      question: 'Can I pay in cash?',
+      answer: opts?.city?.cash_on_delivery_enabled
+        ? `Yes, in ${opts.city.name} you can choose to pay the whole bill in cash after the move. There is no booking amount with cash.`
+        : 'Cash payment is not available in this city right now. You can pay the booking amount from your wallet and the rest after the move.',
+    },
+    {
+      question: 'Can I cancel?',
+      answer: `Yes, from the Activity tab until the move starts. If you cancel at least ${cancelHours} hours before your slot, any booking amount you paid goes back to your wallet. Cancelling later keeps the booking amount. If we cancel, you always get it back.`,
+    },
   ];
+}
 
-  for (let i = 0; i < 5; i++) {
-    const d = new Date(now.getTime() + i * 24 * 60 * 60 * 1000);
-    const dayName = dayNames[d.getDay()];
-    const monthName = monthNames[d.getMonth()];
-    const dateNum = d.getDate();
+function dateChipLabels(isoDate: string, index: number) {
+  const d = new Date(`${isoDate}T00:00:00Z`);
+  const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const dayName = dayNames[d.getUTCDay()];
+  return {
+    dayLabel: index === 0 && isToday(isoDate) ? 'Today' : isTomorrow(isoDate) ? 'Tomorrow' : dayName,
+    dateNum: d.getUTCDate(),
+    monthName: monthNames[d.getUTCMonth()],
+  };
+}
 
-    let dayLabel = i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : dayName;
-    let fullLabel = i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : `${dayName}, ${dateNum} ${monthName}`;
-    const isoDate = d.toISOString().split('T')[0];
+/** Today's date in India as YYYY-MM-DD (the API's calendar). */
+function istToday() {
+  return new Date(Date.now() + 330 * 60 * 1000).toISOString().slice(0, 10);
+}
+function isToday(isoDate: string) {
+  return isoDate === istToday();
+}
+function isTomorrow(isoDate: string) {
+  const t = new Date(`${istToday()}T00:00:00Z`);
+  t.setUTCDate(t.getUTCDate() + 1);
+  return isoDate === t.toISOString().slice(0, 10);
+}
 
-    // Dynamic base fare in paise
-    let baseFarePaise = 249900; // ₹2,499.00
-    if (i === 0) {
-      baseFarePaise = 299900; // ₹2,999 today surge
-    } else if (i === 1) {
-      baseFarePaise = 269900; // ₹2,699 tomorrow
-    } else if (d.getDay() === 0 || d.getDay() === 6) {
-      baseFarePaise = 279900; // ₹2,799 weekend
-    } else {
-      baseFarePaise = 239900; // ₹2,399 weekday discount
-    }
-
-    dates.push({
-      index: i,
-      isoDate,
-      dayLabel,
-      dateNum,
-      monthName,
-      fullLabel,
-      baseFarePaise,
-    });
-  }
-  return dates;
+function newRequestId() {
+  return `pm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 // ==========================================
@@ -506,47 +247,106 @@ export function PackersMoversModal({
   // Workflow Step: 1 = Moving details, 2 = Add items, 3 = Schedule & Review
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(1);
 
-  // Step 1: Moving details state
-  const [pickupAddr, setPickupAddr] = useState(
-    pickupAddress || '14th Main, 4th Cross, Indiranagar, Bengaluru'
-  );
-  const [dropAddr, setDropAddr] = useState(
-    dropAddress || 'Flat 402, Prestige Lakeside, Bellandur, Bengaluru'
-  );
-  const [pickupFloor, setPickupFloor] = useState<FloorOption>('2nd Floor');
-  const [dropFloor, setDropFloor] = useState<FloorOption>('3rd Floor');
+  // Step 1: Moving details state (no made-up defaults: the customer types their own addresses)
+  const [pickupAddr, setPickupAddr] = useState(pickupAddress || '');
+  const [dropAddr, setDropAddr] = useState(dropAddress || '');
+  const [pickupFloor, setPickupFloorRaw] = useState<FloorOption>('Ground Floor');
+  const [dropFloor, setDropFloorRaw] = useState<FloorOption>('Ground Floor');
   const [pickupAccessibility, setPickupAccessibility] =
-    useState<BuildingAccessibility>('lift');
+    useState<BuildingAccessibility>('ground_floor');
   const [dropAccessibility, setDropAccessibility] =
-    useState<BuildingAccessibility>('lift');
+    useState<BuildingAccessibility>('ground_floor');
+  const [step1Error, setStep1Error] = useState<string | null>(null);
+
+  // Picking an upper floor while "Ground floor" access is selected switches access to "Lift available".
+  const setPickupFloor = (f: FloorOption) => {
+    setPickupFloorRaw(f);
+    if (f !== 'Ground Floor' && pickupAccessibility === 'ground_floor') setPickupAccessibility('lift');
+  };
+  const setDropFloor = (f: FloorOption) => {
+    setDropFloorRaw(f);
+    if (f !== 'Ground Floor' && dropAccessibility === 'ground_floor') setDropAccessibility('lift');
+  };
 
   // Step 2: Inventory Catalog state
   const [activeCategory, setActiveCategory] = useState<InventoryCategory>('hall');
   const [searchQuery, setSearchQuery] = useState('');
-  const [itemQuantities, setItemQuantities] = useState<Record<string, number>>({
-    h_sofa_2: 1,
-    h_center_table: 1,
-    h_tv: 1,
-    b_queen_bed: 1,
-    b_mattress: 1,
-    k_refrigerator: 1,
-  });
+  const [itemQuantities, setItemQuantities] = useState<Record<string, number>>({});
 
-  // Step 3: Schedule state
-  const upcomingDates = useMemo(() => generateUpcomingDates(), []);
-  const [selectedDateIndex, setSelectedDateIndex] = useState(1); // default Tomorrow
+  // Step 3: Schedule state. Dates, prices and open slots come from the API.
+  const [options, setOptions] = useState<MoveOptions | null>(null);
+  // Served city. null until the first options response picks the default open city.
+  const [cityId, setCityId] = useState<string | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState<MovePaymentMethod>('wallet');
+  const [optionsError, setOptionsError] = useState<string | null>(null);
+  const [optionsLoading, setOptionsLoading] = useState(false);
+  const [optionsAttempt, setOptionsAttempt] = useState(0);
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [selectedTimeOfDay, setSelectedTimeOfDay] = useState<TimeOfDay>('morning');
-  const [selectedSlotId, setSelectedSlotId] = useState('m2'); // 9AM - 10AM
+  const [selectedHour, setSelectedHour] = useState<number | null>(null);
   const [packingOption, setPackingOption] = useState<PackingOption>('superior');
-  const [unpackingAddon, setUnpackingAddon] = useState(true);
+  const [unpackingAddon, setUnpackingAddon] = useState(false);
   const [dismantlingAddon, setDismantlingAddon] = useState(false);
+
+  // Server estimate for the current choices
+  const [estimate, setEstimate] = useState<MoveEstimate | null>(null);
+  const [estimateError, setEstimateError] = useState<string | null>(null);
+  const [estimateLoading, setEstimateLoading] = useState(false);
+  const [estimateAttempt, setEstimateAttempt] = useState(0);
 
   // Help & FAQs state
   const [faqModalVisible, setFaqModalVisible] = useState(false);
   const [expandedFaq, setExpandedFaq] = useState<number | null>(0);
 
-  // Booking completion state
+  // Booking submission state
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const submittingRef = useRef(false);
+  // One id per booking attempt, so a retried submit cannot create a second move.
+  const requestIdRef = useRef(newRequestId());
+
+  const faqs = useMemo(() => buildFaqs(options), [options]);
+  const openSlots = useMemo(
+    () => options?.dates.find((d) => d.date === selectedDate)?.slot_start_hours ?? [],
+    [options, selectedDate]
+  );
+
+  // Load dates and prices when the modal opens (and on retry).
+  useEffect(() => {
+    if (!visible) return;
+    let cancelled = false;
+    setOptionsLoading(true);
+    setOptionsError(null);
+    movesApi
+      .options(cityId ?? undefined)
+      .then((o) => {
+        if (cancelled) return;
+        setOptions(o);
+        if (!cityId && o.city) setCityId(o.city.id);
+        // Cash can be switched off per city: fall back to wallet when it is.
+        if (!o.city?.cash_on_delivery_enabled) setPaymentMethod('wallet');
+        setSelectedDate((prev) => (prev && o.dates.some((d) => d.date === prev) ? prev : o.dates[0]?.date ?? null));
+      })
+      .catch((e: Error) => !cancelled && setOptionsError(e.message))
+      .finally(() => !cancelled && setOptionsLoading(false));
+    return () => {
+      cancelled = true;
+    };
+    // cityId is read on purpose: picking a city reloads that city's dates and prices.
+  }, [visible, optionsAttempt, cityId]);
+
+  // Keep the chosen slot valid for the chosen date.
+  useEffect(() => {
+    if (openSlots.length === 0) {
+      setSelectedHour(null);
+      return;
+    }
+    setSelectedHour((prev) => {
+      if (prev != null && openSlots.includes(prev)) return prev;
+      const inPeriod = TIME_SLOTS[selectedTimeOfDay].find((h) => openSlots.includes(h));
+      return inPeriod ?? openSlots[0];
+    });
+  }, [openSlots, selectedTimeOfDay]);
 
   // ==========================================
   // INVENTORY CALCULATIONS
@@ -566,13 +366,6 @@ export function PackersMoversModal({
 
   const totalItemsCount = useMemo(() => {
     return selectedItemsList.reduce((acc, curr) => acc + curr.quantity, 0);
-  }, [selectedItemsList]);
-
-  const totalWeightKg = useMemo(() => {
-    return selectedItemsList.reduce(
-      (acc, curr) => acc + curr.quantity * curr.weightKg,
-      0
-    );
   }, [selectedItemsList]);
 
   // Count items per category for badge
@@ -605,65 +398,70 @@ export function PackersMoversModal({
   }, [activeCategory, searchQuery]);
 
   // ==========================================
-  // FINANCIAL CALCULATIONS (STRICT PAISE)
+  // SERVER ESTIMATE
   // ==========================================
 
-  const selectedDate = upcomingDates[selectedDateIndex] || upcomingDates[0];
-  const baseFarePaise = selectedDate.baseFarePaise;
-
-  // Additional items surcharge over 5 items: ₹80 per item (8000 paise)
-  const itemVolumeSurchargePaise = useMemo(() => {
-    if (totalItemsCount <= 5) return 0;
-    return (totalItemsCount - 5) * 8000;
-  }, [totalItemsCount]);
-
-  // Stair surcharge: ₹150 (15000 paise) if No Lift and floor != Ground
-  const stairSurchargePaise = useMemo(() => {
-    let charge = 0;
-    if (pickupAccessibility === 'no_lift' && pickupFloor !== 'Ground Floor') {
-      charge += 15000;
-    }
-    if (dropAccessibility === 'no_lift' && dropFloor !== 'Ground Floor') {
-      charge += 15000;
-    }
-    return charge;
-  }, [pickupAccessibility, pickupFloor, dropAccessibility, dropFloor]);
-
-  // Packing cost: Superior Multi-Layer packing = ₹499 (49900 paise)
-  const packingCostPaise = packingOption === 'superior' ? 49900 : 0;
-
-  // Unpacking add-on = ₹199 (19900 paise)
-  const unpackingCostPaise = unpackingAddon ? 19900 : 0;
-
-  // Dismantling add-on = ₹299 (29900 paise)
-  const dismantlingCostPaise = dismantlingAddon ? 29900 : 0;
-
-  // Total Fare in integer Paise
-  const totalFarePaise = useMemo(() => {
-    return (
-      baseFarePaise +
-      itemVolumeSurchargePaise +
-      stairSurchargePaise +
-      packingCostPaise +
-      unpackingCostPaise +
-      dismantlingCostPaise
-    );
+  const estimateInput: MoveEstimateInput | null = useMemo(() => {
+    if (!selectedDate || !cityId || selectedItemsList.length === 0) return null;
+    return {
+      city_id: cityId,
+      pickup: { address: pickupAddr.trim(), floor: floorNumber(pickupFloor), access: pickupAccessibility },
+      drop: { address: dropAddr.trim(), floor: floorNumber(dropFloor), access: dropAccessibility },
+      items: selectedItemsList.map((i) => ({ item_id: i.id, quantity: i.quantity })),
+      move_date: selectedDate,
+      packing: packingOption,
+      unpacking: unpackingAddon,
+      carpentry: dismantlingAddon,
+    };
   }, [
-    baseFarePaise,
-    itemVolumeSurchargePaise,
-    stairSurchargePaise,
-    packingCostPaise,
-    unpackingCostPaise,
-    dismantlingCostPaise,
+    selectedDate,
+    cityId,
+    selectedItemsList,
+    pickupAddr,
+    pickupFloor,
+    pickupAccessibility,
+    dropAddr,
+    dropFloor,
+    dropAccessibility,
+    packingOption,
+    unpackingAddon,
+    dismantlingAddon,
   ]);
+  const estimateKey = estimateInput ? JSON.stringify(estimateInput) : null;
 
-  const totalFareRupees = Math.round(totalFarePaise / 100);
+  // Re-price on step 3 whenever a choice changes (debounced so quick taps send one request).
+  useEffect(() => {
+    if (!visible || currentStep !== 3 || !estimateKey) return;
+    let cancelled = false;
+    setEstimateLoading(true);
+    setEstimateError(null);
+    const timer = setTimeout(() => {
+      movesApi
+        .estimate(JSON.parse(estimateKey) as MoveEstimateInput)
+        .then((e) => !cancelled && setEstimate(e))
+        .catch((e: Error) => {
+          if (cancelled) return;
+          setEstimate(null);
+          setEstimateError(e.message);
+        })
+        .finally(() => !cancelled && setEstimateLoading(false));
+    }, 350);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [visible, currentStep, estimateKey, estimateAttempt]);
+
+  // Only an estimate for exactly the current choices may be shown as the price.
+  const estimateIsCurrent = !!estimate && !estimateLoading && !estimateError;
+  const canSubmit = estimateIsCurrent && selectedHour != null && !isSubmitting;
 
   // ==========================================
   // EVENT HANDLERS
   // ==========================================
 
   const handleBack = () => {
+    if (isSubmitting) return;
     if (currentStep === 1) {
       onClose();
     } else if (currentStep === 2) {
@@ -673,10 +471,32 @@ export function PackersMoversModal({
     }
   };
 
+  const step1Valid = () => {
+    if (!cityId || !options?.city) {
+      setStep1Error('Choose your city first.');
+      return false;
+    }
+    if (pickupAddr.trim().length < MIN_ADDRESS_LENGTH || dropAddr.trim().length < MIN_ADDRESS_LENGTH) {
+      setStep1Error('Enter the full pickup and drop addresses, including flat or house number.');
+      return false;
+    }
+    setStep1Error(null);
+    return true;
+  };
+
+  const goToStep = (step: 1 | 2 | 3) => {
+    if (step > 1 && !step1Valid()) {
+      setCurrentStep(1);
+      return;
+    }
+    if (step === 3 && totalItemsCount === 0) return;
+    setCurrentStep(step);
+  };
+
   const handleUpdateItemQuantity = (id: string, delta: number) => {
     setItemQuantities((prev) => {
       const current = prev[id] || 0;
-      const next = Math.max(0, current + delta);
+      const next = Math.min(50, Math.max(0, current + delta));
       const updated = { ...prev };
       if (next === 0) {
         delete updated[id];
@@ -687,55 +507,34 @@ export function PackersMoversModal({
     });
   };
 
-  const handleConfirmBooking = () => {
-    if (isSubmitting) return;
+  const resetForm = () => {
+    setCurrentStep(1);
+    setItemQuantities({});
+    setEstimate(null);
+    setSubmitError(null);
+    requestIdRef.current = newRequestId();
+  };
+
+  const handleConfirmBooking = async () => {
+    if (submittingRef.current || !estimateInput || selectedHour == null || !estimateIsCurrent) return;
+    submittingRef.current = true;
     setIsSubmitting(true);
-
-    const slotObj =
-      TIME_SLOTS[selectedTimeOfDay].find((s) => s.id === selectedSlotId) ||
-      TIME_SLOTS[selectedTimeOfDay][0];
-
-    const bookingDetails: PackersMoversBookingDetails = {
-      serviceType: 'packers_and_movers',
-      bookingId: `AT-PM-${Date.now().toString().slice(-6)}`,
-      createdAt: new Date().toISOString(),
-      pickup: {
-        address: pickupAddr,
-        floor: pickupFloor,
-        accessibility: pickupAccessibility,
-      },
-      drop: {
-        address: dropAddr,
-        floor: dropFloor,
-        accessibility: dropAccessibility,
-      },
-      items: selectedItemsList,
-      totalItemsCount,
-      totalWeightKg,
-      schedule: {
-        date: selectedDate.isoDate,
-        dateLabel: selectedDate.fullLabel,
-        timeOfDay: selectedTimeOfDay,
-        timeSlot: slotObj.label,
-      },
-      packingOption,
-      packingCostPaise,
-      unpackingAddon,
-      unpackingCostPaise,
-      dismantlingAddon,
-      dismantlingCostPaise,
-      baseFarePaise,
-      itemVolumeSurchargePaise,
-      stairSurchargePaise,
-      totalFarePaise,
-      totalFareRupees,
-    };
-
-    setTimeout(() => {
+    setSubmitError(null);
+    try {
+      const move = await movesApi.create({
+        ...estimateInput,
+        slot_start_hour: selectedHour,
+        payment_method: paymentMethod,
+        client_request_id: requestIdRef.current,
+      });
+      resetForm();
+      onBookingConfirmed(move);
+    } catch (e) {
+      setSubmitError(e instanceof Error ? e.message : 'Could not send your request. Try again.');
+    } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
-      onBookingConfirmed(bookingDetails);
-      onClose();
-    }, 400);
+    }
   };
 
   // House size estimation hint
@@ -776,6 +575,67 @@ export function PackersMoversModal({
       showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
     >
+      {/* City: only cities Atarashi serves (config-driven, from the API) */}
+      <View style={styles.locationCard}>
+        <View style={styles.cardHeaderRow}>
+          <View style={[styles.dotBadge, { backgroundColor: colors.primary }]}>
+            <Building2 size={14} color={colors.dark} />
+          </View>
+          <Text style={styles.cardSectionTitle}>YOUR CITY</Text>
+        </View>
+        {optionsLoading && !options && (
+          <View style={styles.inlineStatusRow}>
+            <ActivityIndicator size="small" color={colors.dark} />
+            <Text style={styles.inlineStatusText}>Loading cities…</Text>
+          </View>
+        )}
+        {optionsError && !options && (
+          <View style={styles.inlineErrorCard}>
+            <CircleAlert size={16} color={colors.error} />
+            <Text style={styles.inlineErrorText}>{optionsError}</Text>
+            <TouchableOpacity
+              style={styles.retryPill}
+              onPress={() => setOptionsAttempt((n) => n + 1)}
+              accessibilityRole="button"
+            >
+              <RotateCcw size={13} color={colors.dark} />
+              <Text style={styles.retryPillText}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+        {options && options.cities.length === 0 && (
+          <Text style={styles.inlineStatusText}>
+            House shifting is not open in any city yet. Please check again soon.
+          </Text>
+        )}
+        {options && options.cities.length > 0 && (
+          <View style={styles.horizontalChipsRow}>
+            {options.cities.map((c) => {
+              const isSelected = cityId === c.id;
+              return (
+                <TouchableOpacity
+                  key={`city-${c.id}`}
+                  style={[styles.chipPill, isSelected && styles.chipPillActive]}
+                  onPress={() => {
+                    if (c.id !== cityId) {
+                      setCityId(c.id);
+                      setEstimate(null);
+                    }
+                  }}
+                  activeOpacity={0.8}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: isSelected }}
+                >
+                  <Text style={[styles.chipPillText, isSelected && styles.chipPillTextActive]}>
+                    {c.name}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
+      </View>
+
       {/* Intro Hero Banner */}
       <View style={styles.heroBanner}>
         <View style={styles.heroBannerIconWrap}>
@@ -1263,61 +1123,95 @@ export function PackersMoversModal({
         <Text style={styles.step3SectionTitle}>Select Shifting Date</Text>
       </View>
 
-      {/* Horizontal Date Chips */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.horizontalDatesScroll}
-      >
-        {upcomingDates.map((item, idx) => {
-          const isSelected = selectedDateIndex === idx;
-          const displayRupees = Math.round(item.baseFarePaise / 100);
+      {optionsLoading && !options && (
+        <View style={styles.inlineStatusRow}>
+          <ActivityIndicator size="small" color={colors.dark} />
+          <Text style={styles.inlineStatusText}>Loading available dates…</Text>
+        </View>
+      )}
 
-          return (
-            <TouchableOpacity
-              key={`date-chip-${item.isoDate}`}
-              style={[
-                styles.dateChipCard,
-                isSelected && styles.dateChipCardActive,
-              ]}
-              onPress={() => setSelectedDateIndex(idx)}
-              activeOpacity={0.85}
-            >
-              <Text
+      {optionsError && !options && (
+        <View style={styles.inlineErrorCard}>
+          <CircleAlert size={16} color={colors.error} />
+          <Text style={styles.inlineErrorText}>{optionsError}</Text>
+          <TouchableOpacity
+            style={styles.retryPill}
+            onPress={() => setOptionsAttempt((n) => n + 1)}
+            accessibilityRole="button"
+          >
+            <RotateCcw size={13} color={colors.dark} />
+            <Text style={styles.retryPillText}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {options && options.dates.length === 0 && (
+        <View style={styles.inlineErrorCard}>
+          <Info size={16} color={colors.textSecondary} />
+          <Text style={styles.inlineErrorText}>
+            No shifting dates are open right now. Please check again later.
+          </Text>
+        </View>
+      )}
+
+      {/* Horizontal Date Chips: base fare per date comes from the API */}
+      {options && options.dates.length > 0 && (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.horizontalDatesScroll}
+        >
+          {options.dates.map((item, idx) => {
+            const isSelected = selectedDate === item.date;
+            const labels = dateChipLabels(item.date, idx);
+            return (
+              <TouchableOpacity
+                key={`date-chip-${item.date}`}
                 style={[
-                  styles.dateChipDayLabel,
-                  isSelected && styles.dateChipDayLabelActive,
+                  styles.dateChipCard,
+                  isSelected && styles.dateChipCardActive,
                 ]}
-              >
-                {item.dayLabel}
-              </Text>
-              <Text
-                style={[
-                  styles.dateChipNumber,
-                  isSelected && styles.dateChipNumberActive,
-                ]}
-              >
-                {item.dateNum} {item.monthName}
-              </Text>
-              <View
-                style={[
-                  styles.dateChipPricePill,
-                  isSelected && styles.dateChipPricePillActive,
-                ]}
+                onPress={() => setSelectedDate(item.date)}
+                activeOpacity={0.85}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isSelected }}
               >
                 <Text
                   style={[
-                    styles.dateChipPriceText,
-                    isSelected && styles.dateChipPriceTextActive,
+                    styles.dateChipDayLabel,
+                    isSelected && styles.dateChipDayLabelActive,
                   ]}
                 >
-                  ₹{displayRupees.toLocaleString('en-IN')}
+                  {labels.dayLabel}
                 </Text>
-              </View>
-            </TouchableOpacity>
-          );
-        })}
-      </ScrollView>
+                <Text
+                  style={[
+                    styles.dateChipNumber,
+                    isSelected && styles.dateChipNumberActive,
+                  ]}
+                >
+                  {labels.dateNum} {labels.monthName}
+                </Text>
+                <View
+                  style={[
+                    styles.dateChipPricePill,
+                    isSelected && styles.dateChipPricePillActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.dateChipPriceText,
+                      isSelected && styles.dateChipPriceTextActive,
+                    ]}
+                  >
+                    from {rupees(item.base_fare_paise)}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+      )}
 
       {/* Time of Day Tabs */}
       <View style={[styles.sectionHeaderRow, { marginTop: 22 }]}>
@@ -1344,7 +1238,8 @@ export function PackersMoversModal({
               ]}
               onPress={() => {
                 setSelectedTimeOfDay(tod);
-                setSelectedSlotId(TIME_SLOTS[tod][0].id);
+                const first = TIME_SLOTS[tod].find((h) => openSlots.includes(h));
+                if (first != null) setSelectedHour(first);
               }}
               activeOpacity={0.8}
             >
@@ -1361,19 +1256,24 @@ export function PackersMoversModal({
         })}
       </View>
 
-      {/* Hourly Slots Radio Cards */}
+      {/* Hourly Slots Radio Cards: slots too close to now are not bookable */}
       <View style={styles.slotsContainer}>
-        {TIME_SLOTS[selectedTimeOfDay].map((slot) => {
-          const isSelected = selectedSlotId === slot.id;
+        {TIME_SLOTS[selectedTimeOfDay].map((hour) => {
+          const isOpen = openSlots.includes(hour);
+          const isSelected = isOpen && selectedHour === hour;
           return (
             <TouchableOpacity
-              key={`slot-${slot.id}`}
+              key={`slot-${hour}`}
               style={[
                 styles.slotRadioCard,
                 isSelected && styles.slotRadioCardActive,
+                !isOpen && styles.slotRadioCardDisabled,
               ]}
-              onPress={() => setSelectedSlotId(slot.id)}
+              onPress={() => isOpen && setSelectedHour(hour)}
+              disabled={!isOpen}
               activeOpacity={0.8}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: isSelected, disabled: !isOpen }}
             >
               <View style={styles.slotRadioLeft}>
                 <View
@@ -1390,32 +1290,14 @@ export function PackersMoversModal({
                     isSelected && styles.slotLabelTextActive,
                   ]}
                 >
-                  {slot.label}
+                  {slotLabel(hour)}
                 </Text>
               </View>
 
-              {slot.badge && (
-                <View
-                  style={[
-                    styles.slotBadgePill,
-                    slot.badge === 'Fast filling'
-                      ? styles.slotBadgeAlert
-                      : isSelected
-                      ? styles.slotBadgeActive
-                      : styles.slotBadgeMuted,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.slotBadgeText,
-                      slot.badge === 'Fast filling'
-                        ? styles.slotBadgeAlertText
-                        : isSelected
-                        ? styles.slotBadgeActiveText
-                        : styles.slotBadgeMutedText,
-                    ]}
-                  >
-                    {slot.badge}
+              {!isOpen && (
+                <View style={[styles.slotBadgePill, styles.slotBadgeMuted]}>
+                  <Text style={[styles.slotBadgeText, styles.slotBadgeMutedText]}>
+                    Not available
                   </Text>
                 </View>
               )}
@@ -1461,15 +1343,14 @@ export function PackersMoversModal({
                 </View>
               </View>
               <Text style={styles.packingPriceTag}>
-                ₹499 (Included bubble wrap & 3-ply sheets)
+                {options ? rupees(options.addons.packing_superior_paise) : '…'} (bubble wrap & 3-ply sheets)
               </Text>
             </View>
           </View>
         </View>
         <Text style={styles.packingDescription}>
           Heavy duty bubble wrap for electronics, 3-ply corrugated sheets for
-          furniture, edge foam protectors & waterproof stretch film for zero
-          transit damage.
+          furniture, edge foam protectors & stretch film.
         </Text>
       </TouchableOpacity>
 
@@ -1507,7 +1388,7 @@ export function PackersMoversModal({
         </Text>
       </TouchableOpacity>
 
-      {/* Optional Add-on: Unpacking */}
+      {/* Optional Add-ons */}
       <View style={[styles.sectionHeaderRow, { marginTop: 24 }]}>
         <Sparkles size={18} color={colors.primaryDark} />
         <Text style={styles.step3SectionTitle}>Optional Add-ons</Text>
@@ -1517,6 +1398,8 @@ export function PackersMoversModal({
         style={[styles.addonCard, unpackingAddon && styles.addonCardActive]}
         onPress={() => setUnpackingAddon(!unpackingAddon)}
         activeOpacity={0.85}
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked: unpackingAddon }}
       >
         <View style={styles.addonCardContent}>
           <View
@@ -1530,7 +1413,9 @@ export function PackersMoversModal({
           <View style={{ flex: 1 }}>
             <View style={styles.addonTitleRow}>
               <Text style={styles.addonTitle}>Unpacking all items</Text>
-              <Text style={styles.addonPrice}>+₹199</Text>
+              <Text style={styles.addonPrice}>
+                {options ? `+${rupees(options.addons.unpacking_paise)}` : ''}
+              </Text>
             </View>
             <Text style={styles.addonSubtitle}>
               Crew unboxes cartons and places items in respective destination
@@ -1548,6 +1433,8 @@ export function PackersMoversModal({
         ]}
         onPress={() => setDismantlingAddon(!dismantlingAddon)}
         activeOpacity={0.85}
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked: dismantlingAddon }}
       >
         <View style={styles.addonCardContent}>
           <View
@@ -1561,97 +1448,127 @@ export function PackersMoversModal({
           <View style={{ flex: 1 }}>
             <View style={styles.addonTitleRow}>
               <Text style={styles.addonTitle}>Carpentry & Reassembly</Text>
-              <Text style={styles.addonPrice}>+₹299</Text>
+              <Text style={styles.addonPrice}>
+                {options ? `+${rupees(options.addons.carpentry_paise)}` : ''}
+              </Text>
             </View>
             <Text style={styles.addonSubtitle}>
-              Specialist carpenter dismantles beds/wardrobes at pickup &
-              reassembles at drop.
+              Carpenter dismantles beds/wardrobes at pickup & reassembles at
+              drop.
             </Text>
           </View>
         </View>
       </TouchableOpacity>
 
-      {/* Fare Summary Breakdown */}
+      {/* Payment: wallet booking amount, or cash after the move where the city allows it */}
+      <View style={[styles.sectionHeaderRow, { marginTop: 24 }]}>
+        <CheckCircle2 size={18} color={colors.primaryDark} />
+        <Text style={styles.step3SectionTitle}>Payment</Text>
+      </View>
+
+      {(['wallet', 'cash'] as MovePaymentMethod[]).map((method, idx) => {
+        const cashOff = method === 'cash' && !options?.city?.cash_on_delivery_enabled;
+        const isSelected = paymentMethod === method && !cashOff;
+        return (
+          <TouchableOpacity
+            key={`pay-${method}`}
+            style={[
+              styles.packingCard,
+              isSelected && styles.packingCardActive,
+              cashOff && styles.slotRadioCardDisabled,
+              idx > 0 && { marginTop: 10 },
+            ]}
+            onPress={() => !cashOff && setPaymentMethod(method)}
+            disabled={cashOff}
+            activeOpacity={0.85}
+            accessibilityRole="radio"
+            accessibilityState={{ selected: isSelected, disabled: cashOff }}
+          >
+            <View style={styles.packingCardHeader}>
+              <View style={styles.slotRadioLeft}>
+                <View style={[styles.radioCircle, isSelected && styles.radioCircleActive]}>
+                  {isSelected && <View style={styles.radioDotInner} />}
+                </View>
+                <Text style={styles.packingTitle}>
+                  {method === 'wallet' ? 'Booking amount from wallet' : 'Cash after the move'}
+                </Text>
+              </View>
+            </View>
+            <Text style={styles.packingDescription}>
+              {method === 'wallet'
+                ? 'Pay a small booking amount from your Atarashi wallet when you accept the quote. It locks your slot and counts towards the bill.'
+                : cashOff
+                ? `Not available in ${options?.city?.name ?? 'this city'} right now.`
+                : 'No booking amount. Pay the whole bill in cash once your goods are delivered.'}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
+
+      {/* Fare Summary: every line comes from the API estimate */}
       <View style={styles.fareBreakdownCard}>
-        <Text style={styles.breakdownHeaderTitle}>Fare Summary</Text>
+        <Text style={styles.breakdownHeaderTitle}>Price Estimate</Text>
 
-        <View style={styles.breakdownRow}>
-          <Text style={styles.breakdownLabel}>Base Shifting Vehicle Fare</Text>
-          <Text style={styles.breakdownValue}>
-            ₹{Math.round(baseFarePaise / 100).toLocaleString('en-IN')}
-          </Text>
-        </View>
-
-        {itemVolumeSurchargePaise > 0 && (
-          <View style={styles.breakdownRow}>
-            <Text style={styles.breakdownLabel}>
-              Extra Inventory Volume ({totalItemsCount - 5} items)
-            </Text>
-            <Text style={styles.breakdownValue}>
-              +₹{Math.round(itemVolumeSurchargePaise / 100).toLocaleString('en-IN')}
-            </Text>
+        {estimateLoading && (
+          <View style={styles.inlineStatusRow}>
+            <ActivityIndicator size="small" color={colors.dark} />
+            <Text style={styles.inlineStatusText}>Calculating your estimate…</Text>
           </View>
         )}
 
-        {stairSurchargePaise > 0 && (
-          <View style={styles.breakdownRow}>
-            <Text style={styles.breakdownLabel}>
-              Stair Carry Assistance (No lift)
-            </Text>
-            <Text style={styles.breakdownValue}>
-              +₹{Math.round(stairSurchargePaise / 100).toLocaleString('en-IN')}
-            </Text>
+        {!estimateLoading && estimateError && (
+          <View style={styles.inlineErrorCard}>
+            <CircleAlert size={16} color={colors.error} />
+            <Text style={styles.inlineErrorText}>{estimateError}</Text>
+            <TouchableOpacity
+              style={styles.retryPill}
+              onPress={() => setEstimateAttempt((n) => n + 1)}
+              accessibilityRole="button"
+            >
+              <RotateCcw size={13} color={colors.dark} />
+              <Text style={styles.retryPillText}>Retry</Text>
+            </TouchableOpacity>
           </View>
         )}
 
-        <View style={styles.breakdownRow}>
-          <Text style={styles.breakdownLabel}>
-            Packing Charges ({packingOption === 'superior' ? 'Superior' : 'None'})
-          </Text>
-          <Text style={styles.breakdownValue}>
-            {packingCostPaise > 0
-              ? `+₹${Math.round(packingCostPaise / 100)}`
-              : 'FREE'}
-          </Text>
-        </View>
+        {estimateIsCurrent && estimate && (
+          <>
+            {estimate.lines.map((line) => (
+              <View key={line.code} style={styles.breakdownRow}>
+                <Text style={styles.breakdownLabel}>{line.label}</Text>
+                <Text style={styles.breakdownValue}>
+                  {line.code === 'base' ? '' : '+'}
+                  {rupees(line.amount_paise)}
+                </Text>
+              </View>
+            ))}
 
-        {unpackingAddon && (
-          <View style={styles.breakdownRow}>
-            <Text style={styles.breakdownLabel}>Unpacking Service</Text>
-            <Text style={styles.breakdownValue}>
-              +₹{Math.round(unpackingCostPaise / 100)}
-            </Text>
-          </View>
+            <View style={styles.breakdownDivider} />
+
+            <View style={styles.breakdownTotalRow}>
+              <View>
+                <Text style={styles.breakdownTotalLabel}>Estimated Total</Text>
+                <Text style={styles.breakdownSubtext}>
+                  Final price confirmed by our team
+                </Text>
+              </View>
+              <Text style={styles.breakdownTotalValue}>
+                {rupees(estimate.total_paise)}
+              </Text>
+            </View>
+
+            <View style={styles.paymentTermsCallout}>
+              <CheckCircle2 size={16} color={colors.primaryDark} />
+              <Text style={styles.paymentTermsText}>
+                {paymentMethod === 'cash'
+                  ? 'Nothing to pay now. Our team reviews your request and sends the final quote. Accept it to confirm, then pay the whole amount in cash after the move.'
+                  : `Nothing to pay now. Our team reviews your request and sends the final quote. When you accept it, a booking amount (about ${rupees(
+                      estimate.booking_amount_paise
+                    )} for this estimate) is paid from your Atarashi wallet. The rest is paid after the move.`}
+              </Text>
+            </View>
+          </>
         )}
-
-        {dismantlingAddon && (
-          <View style={styles.breakdownRow}>
-            <Text style={styles.breakdownLabel}>Carpentry & Dismantling</Text>
-            <Text style={styles.breakdownValue}>
-              +₹{Math.round(dismantlingCostPaise / 100)}
-            </Text>
-          </View>
-        )}
-
-        <View style={styles.breakdownDivider} />
-
-        <View style={styles.breakdownTotalRow}>
-          <View>
-            <Text style={styles.breakdownTotalLabel}>Estimated Total</Text>
-            <Text style={styles.breakdownSubtext}>Inclusive of all taxes</Text>
-          </View>
-          <Text style={styles.breakdownTotalValue}>
-            ₹{totalFareRupees.toLocaleString('en-IN')}
-          </Text>
-        </View>
-
-        <View style={styles.paymentTermsCallout}>
-          <CheckCircle2 size={16} color={colors.primaryDark} />
-          <Text style={styles.paymentTermsText}>
-            Zero advance required. Pay full ₹
-            {totalFareRupees.toLocaleString('en-IN')} after shifting completion.
-          </Text>
-        </View>
       </View>
     </ScrollView>
   );
@@ -1687,7 +1604,7 @@ export function PackersMoversModal({
             style={styles.faqScrollView}
             showsVerticalScrollIndicator={false}
           >
-            {FAQS.map((faq, idx) => {
+            {faqs.map((faq, idx) => {
               const isExpanded = expandedFaq === idx;
               return (
                 <View key={`faq-${idx}`} style={styles.faqItemCard}>
@@ -1777,7 +1694,7 @@ export function PackersMoversModal({
           {/* Step 1 */}
           <TouchableOpacity
             style={styles.stepItem}
-            onPress={() => setCurrentStep(1)}
+            onPress={() => goToStep(1)}
             activeOpacity={0.8}
           >
             <View
@@ -1821,7 +1738,7 @@ export function PackersMoversModal({
           {/* Step 2 */}
           <TouchableOpacity
             style={styles.stepItem}
-            onPress={() => setCurrentStep(2)}
+            onPress={() => goToStep(2)}
             activeOpacity={0.8}
           >
             <View
@@ -1865,9 +1782,7 @@ export function PackersMoversModal({
           {/* Step 3 */}
           <TouchableOpacity
             style={styles.stepItem}
-            onPress={() => {
-              if (totalItemsCount > 0) setCurrentStep(3);
-            }}
+            onPress={() => goToStep(3)}
             activeOpacity={0.8}
           >
             <View
@@ -1911,10 +1826,13 @@ export function PackersMoversModal({
             { paddingBottom: insets.bottom > 0 ? insets.bottom + 8 : 16 },
           ]}
         >
+          {currentStep === 1 && step1Error && (
+            <Text style={styles.ctaErrorText}>{step1Error}</Text>
+          )}
           {currentStep === 1 && (
             <TouchableOpacity
               style={styles.primaryPillBtn}
-              onPress={() => setCurrentStep(2)}
+              onPress={() => goToStep(2)}
               activeOpacity={0.88}
             >
               <Text style={styles.primaryPillBtnText}>
@@ -1938,11 +1856,7 @@ export function PackersMoversModal({
                   styles.step2ProceedBtn,
                   totalItemsCount === 0 && styles.step2ProceedBtnDisabled,
                 ]}
-                onPress={() => {
-                  if (totalItemsCount > 0) {
-                    setCurrentStep(3);
-                  }
-                }}
+                onPress={() => goToStep(3)}
                 disabled={totalItemsCount === 0}
                 activeOpacity={0.88}
               >
@@ -1959,27 +1873,34 @@ export function PackersMoversModal({
           )}
 
           {currentStep === 3 && (
-            <View style={{ width: '100%', gap: 10 }}>
-              <SlideToConfirm
-                onConfirm={handleConfirmBooking}
-                text={`Slide to Book • ₹${totalFareRupees.toLocaleString('en-IN')}`}
-                confirmedText="Shifting Confirmed ✓"
-              />
+            <View style={{ width: '100%', gap: 8 }}>
+              {submitError && <Text style={styles.ctaErrorText}>{submitError}</Text>}
               <TouchableOpacity
-                style={styles.confirmPillFallbackBtn}
+                style={[
+                  styles.confirmPillFallbackBtn,
+                  !canSubmit && styles.step2ProceedBtnDisabled,
+                ]}
                 onPress={handleConfirmBooking}
                 activeOpacity={0.88}
-                disabled={isSubmitting}
+                disabled={!canSubmit}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: !canSubmit, busy: isSubmitting }}
               >
                 {isSubmitting ? (
                   <ActivityIndicator size="small" color={colors.dark} />
                 ) : (
                   <Text style={styles.confirmPillFallbackText}>
-                    Confirm Shifting Booking • ₹
-                    {totalFareRupees.toLocaleString('en-IN')} →
+                    {estimateIsCurrent && estimate
+                      ? `Request Shifting • Est. ${rupees(estimate.total_paise)} →`
+                      : selectedHour == null && options
+                      ? 'Pick a date and slot'
+                      : 'Waiting for estimate…'}
                   </Text>
                 )}
               </TouchableOpacity>
+              <Text style={styles.ctaHintText}>
+                No payment now. You will get the final quote in the Activity tab.
+              </Text>
             </View>
           )}
         </View>
@@ -1996,6 +1917,60 @@ export function PackersMoversModal({
 // ==========================================
 
 const styles = StyleSheet.create({
+  ctaErrorText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.error,
+    textAlign: 'center',
+    marginBottom: 6,
+  },
+  ctaHintText: {
+    fontSize: 11,
+    color: colors.textSecondary,
+    textAlign: 'center',
+  },
+  inlineStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 12,
+  },
+  inlineStatusText: {
+    fontSize: 13,
+    color: colors.textSecondary,
+  },
+  inlineErrorCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingVertical: 10,
+  },
+  inlineErrorText: {
+    flex: 1,
+    minWidth: 160,
+    fontSize: 13,
+    color: colors.textPrimary,
+  },
+  retryPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  retryPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.dark,
+  },
+  slotRadioCardDisabled: {
+    opacity: 0.45,
+  },
   container: {
     flex: 1,
     backgroundColor: colors.background, // Chalk #F4F7F4

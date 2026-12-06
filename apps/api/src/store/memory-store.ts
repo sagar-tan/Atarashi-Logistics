@@ -1,9 +1,17 @@
 import crypto from 'node:crypto';
+import { WEIGHT_BAND_KG, parcelSizeForWeightBand } from '@atarashi/domain';
 import type {
   BookingStatus,
   CreateBookingInput,
   DriverStatusInput,
 } from '@atarashi/domain';
+import type { DeliveryOtpConfig } from '../config.js';
+import {
+  issueDeliveryOtp,
+  OTP_ERROR_HTTP,
+  verifyDeliveryOtp,
+  type DeliveryOtpState,
+} from '../lib/delivery-otp.js';
 
 export interface BookingRecord extends CreateBookingInput {
   id: string;
@@ -11,13 +19,26 @@ export interface BookingRecord extends CreateBookingInput {
   distance_km: number;
   duration_mins: number;
   fare_paise: number;
+  /** Derived from item.weight_band when given (band upper bound), else null. */
+  weight_kg: number | null;
   pickup_otp: string;
-  delivery_pin: string;
+  /** Issued at the drop-off (not at booking time); null until then. */
+  delivery_otp: DeliveryOtpState | null;
   status: BookingStatus;
   driver_id: string | null;
   created_at: string;
   updated_at: string;
   completed_at?: string;
+}
+
+/** Audit trail row; mirrors public.booking_events. */
+export interface BookingEventRecord {
+  id: string;
+  booking_id: string;
+  actor_id: string | null;
+  event_type: string;
+  details: Record<string, unknown>;
+  created_at: string;
 }
 
 export interface DriverStatusRecord extends DriverStatusInput {
@@ -63,21 +84,32 @@ export interface UserProfileRecord {
 }
 
 export interface TransitionResult {
-
   success: boolean;
   booking?: BookingRecord;
   error?: string;
+  /** Machine-readable reason, e.g. OtpExpired, ResendTooSoon. */
+  code?: string;
+  attempts_remaining?: number;
+  retry_after_seconds?: number;
   statusCode: number;
 }
 
+export interface OtpContext {
+  otp: DeliveryOtpConfig;
+  now: number;
+}
+
 /** Drivers must never see the handover codes: they have to ask the customer for them. */
-export function withoutHandoverCodes(b: BookingRecord): Omit<BookingRecord, 'pickup_otp' | 'delivery_pin'> {
-  const { pickup_otp: _otp, delivery_pin: _pin, ...rest } = b;
-  return rest;
+export function withoutHandoverCodes(b: BookingRecord): Omit<BookingRecord, 'pickup_otp' | 'delivery_otp'> & {
+  delivery_otp_expires_at: string | null;
+} {
+  const { pickup_otp: _otp, delivery_otp, ...rest } = b;
+  return { ...rest, delivery_otp_expires_at: delivery_otp?.expires_at ?? null };
 }
 
 export class MemoryStore {
   private bookings: Map<string, BookingRecord> = new Map();
+  private bookingEvents: BookingEventRecord[] = [];
   private driverStatuses: Map<string, DriverStatusRecord> = new Map();
   private walletOrders: Map<string, WalletOrderRecord> = new Map();
   private walletLedger: Map<string, WalletLedgerEntry> = new Map();
@@ -100,17 +132,19 @@ export class MemoryStore {
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
     const pickupOtp = this.generate4DigitCode();
-    const deliveryPin = this.generate4DigitCode();
 
     const booking: BookingRecord = {
       ...data,
+      // With item details, size comes from the weight band so the two can't disagree.
+      parcel_size: data.item ? parcelSizeForWeightBand(data.item.weight_band) : data.parcel_size,
+      weight_kg: data.item ? WEIGHT_BAND_KG[data.item.weight_band] : null,
       id,
       customer_id: customerId,
       distance_km: distanceKm,
       duration_mins: durationMins,
       fare_paise: farePaise,
       pickup_otp: pickupOtp,
-      delivery_pin: deliveryPin,
+      delivery_otp: null,
       status: 'pending',
       driver_id: null,
       created_at: now,
@@ -121,12 +155,90 @@ export class MemoryStore {
     return booking;
   }
 
+  public recordBookingEvent(
+    bookingId: string,
+    actorId: string | null,
+    eventType: string,
+    details: Record<string, unknown> = {}
+  ): BookingEventRecord {
+    const event: BookingEventRecord = {
+      id: crypto.randomUUID(),
+      booking_id: bookingId,
+      actor_id: actorId,
+      event_type: eventType,
+      details,
+      created_at: new Date().toISOString(),
+    };
+    this.bookingEvents.push(event);
+    return event;
+  }
+
+  public listBookingEvents(bookingId: string): BookingEventRecord[] {
+    return this.bookingEvents.filter((e) => e.booking_id === bookingId);
+  }
+
   public getBooking(id: string): BookingRecord | undefined {
     return this.bookings.get(id);
   }
 
   public listBookings(): BookingRecord[] {
     return Array.from(this.bookings.values());
+  }
+
+  /** The customer's own bookings with one of the given statuses, newest first. */
+  public listBookingsForCustomer(
+    customerId: string,
+    statuses: readonly BookingStatus[],
+    limit: number,
+    before?: string
+  ): BookingRecord[] {
+    return this.listBookings()
+      .filter((b) => b.customer_id === customerId && statuses.includes(b.status))
+      .filter((b) => !before || b.created_at < before)
+      .sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0))
+      .slice(0, limit);
+  }
+
+  public listPendingBookings(): BookingRecord[] {
+    return this.listBookings().filter((b) => b.status === 'pending');
+  }
+
+  /**
+   * Issues (or re-issues) the delivery OTP once the driver is at the drop-off.
+   * Only the assigned driver, only while the booking is in transit.
+   */
+  public issueDeliveryOtp(id: string, driverId: string, ctx: OtpContext): TransitionResult {
+    const booking = this.bookings.get(id);
+    if (!booking || booking.driver_id !== driverId) {
+      return { success: false, error: 'Booking not found', statusCode: 404 };
+    }
+    if (booking.status !== 'in_transit') {
+      return {
+        success: false,
+        error: `Delivery OTP can only be sent while the booking is in transit (status is '${booking.status}').`,
+        statusCode: 409,
+      };
+    }
+    const result = issueDeliveryOtp(booking.delivery_otp, ctx.otp, ctx.now);
+    if (!result.ok) {
+      return result.error === 'ResendTooSoon'
+        ? {
+            success: false,
+            code: result.error,
+            error: `Wait ${result.retry_after_seconds}s before sending another OTP.`,
+            retry_after_seconds: result.retry_after_seconds,
+            statusCode: 429,
+          }
+        : {
+            success: false,
+            code: result.error,
+            error: 'OTP resend limit reached. Contact support to close this delivery.',
+            statusCode: 429,
+          };
+    }
+    booking.delivery_otp = result.state;
+    booking.updated_at = new Date(ctx.now).toISOString();
+    return { success: true, booking, statusCode: 200 };
   }
 
   public acceptBooking(id: string, driverId: string): TransitionResult {
@@ -156,7 +268,8 @@ export class MemoryStore {
     id: string,
     targetStatus: 'picked_up' | 'in_transit' | 'completed' | 'cancelled',
     code: string | undefined,
-    driverId: string
+    driverId: string,
+    ctx: OtpContext
   ): TransitionResult {
     const booking = this.bookings.get(id);
     if (!booking) {
@@ -234,11 +347,17 @@ export class MemoryStore {
           statusCode: 400,
         };
       }
-      if (!code || code !== booking.delivery_pin) {
+      // The job is not complete until the customer's delivery OTP is entered correctly.
+      const check = verifyDeliveryOtp(booking.delivery_otp, code, ctx.otp, ctx.now);
+      if (!check.ok) {
+        if (check.state) booking.delivery_otp = check.state; // persist the attempt counter
+        const http = OTP_ERROR_HTTP[check.error];
         return {
           success: false,
-          error: 'Invalid or missing delivery PIN',
-          statusCode: 400,
+          code: check.error,
+          error: http.message,
+          attempts_remaining: check.attempts_remaining,
+          statusCode: http.status,
         };
       }
       booking.status = 'completed';
@@ -257,13 +376,14 @@ export class MemoryStore {
 
   public updateDriverStatus(
     driverId: string,
-    status: DriverStatusInput
+    status: DriverStatusInput,
+    at: number = Date.now()
   ): DriverStatusRecord {
     const record: DriverStatusRecord = {
       ...status,
       heading: status.heading ?? 0,
       driver_id: driverId,
-      updated_at: new Date().toISOString(),
+      updated_at: new Date(at).toISOString(),
     };
     this.driverStatuses.set(driverId, record);
     return record;
@@ -349,6 +469,31 @@ export class MemoryStore {
     return entry;
   }
 
+  /**
+   * Generic ledger write (debits negative, refunds positive). Idempotent on the key, like topupWallet.
+   * Used by in-memory move booking-amount payments and refunds.
+   */
+  public recordLedgerEntry(
+    userId: string,
+    amountPaise: number,
+    entryType: WalletLedgerEntry['entry_type'],
+    idempotencyKey: string
+  ): WalletLedgerEntry {
+    for (const existing of this.walletLedger.values()) {
+      if (existing.idempotency_key === idempotencyKey) return existing;
+    }
+    const entry: WalletLedgerEntry = {
+      id: crypto.randomUUID(),
+      user_id: userId,
+      amount_paise: amountPaise,
+      entry_type: entryType,
+      idempotency_key: idempotencyKey,
+      created_at: new Date().toISOString(),
+    };
+    this.walletLedger.set(entry.id, entry);
+    return entry;
+  }
+
   public getWalletEntries(userId: string): WalletLedgerEntry[] {
     return Array.from(this.walletLedger.values()).filter((e) => e.user_id === userId);
   }
@@ -393,6 +538,7 @@ export class MemoryStore {
 
   public reset(): void {
     this.bookings.clear();
+    this.bookingEvents = [];
     this.driverStatuses.clear();
     this.walletOrders.clear();
     this.walletLedger.clear();

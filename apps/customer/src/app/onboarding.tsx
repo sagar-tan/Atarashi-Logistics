@@ -12,7 +12,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { router } from 'expo-router';
+import { goHome } from '@/lib/post-auth';
 import {
   ArrowRight,
   Briefcase,
@@ -157,7 +157,7 @@ export default function OnboardingScreen() {
     }
 
     if (currentStep === 'celebration' || completedCelebration) {
-      router.replace('/');
+      goHome();
     }
   };
 
