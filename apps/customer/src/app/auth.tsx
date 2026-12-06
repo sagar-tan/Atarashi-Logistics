@@ -26,6 +26,7 @@ import {
   Smartphone,
   Sparkles,
   User,
+  X,
 } from 'lucide-react-native';
 import { supabase } from '@/lib/supabase';
 import {
@@ -130,7 +131,9 @@ export default function AuthScreen() {
     try {
       const status = await refreshStatus();
       if (status?.onboarding_completed) {
-        router.replace('/');
+        // The route gate in _layout returns to the home screen underneath (keeping any booking draft).
+        // Navigating here too would race it and could replace that screen with a fresh one.
+        return;
       } else {
         router.replace('/onboarding' as any);
       }
@@ -320,6 +323,16 @@ export default function AuthScreen() {
               accessibilityLabel="Back"
             >
               <ChevronLeft size={22} color="#111813" />
+            </Pressable>
+          ) : router.canGoBack() ? (
+            <Pressable
+              onPress={() => router.back()}
+              style={styles.backButton}
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+              accessibilityRole="button"
+              accessibilityLabel="Close sign in and keep browsing"
+            >
+              <X size={22} color="#111813" />
             </Pressable>
           ) : (
             <View style={{ width: 40 }} />

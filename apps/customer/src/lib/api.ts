@@ -4,9 +4,12 @@
  */
 
 import type {
+  BookingHistoryTab,
   BookingStatus,
   Coordinates,
+  CreateBookingInput,
   CreateMoveInput,
+  ItemDetails,
   MoveAccess,
   MoveEstimate,
   MoveEstimateInput,
@@ -28,21 +31,8 @@ export interface PricingQuoteResult {
   vehicle_type: VehicleType;
 }
 
-export interface CreateBookingParams {
-  customer_id: string;
-  vehicle_type: VehicleType;
-  parcel_size: 'small' | 'medium' | 'large' | 'extra_large';
-  weight_kg: number;
-  pickup_address: string;
-  pickup_coordinates: Coordinates;
-  dropoff_address: string;
-  dropoff_coordinates: Coordinates;
-  recipient_name: string;
-  recipient_phone: string;
-  delivery_notes?: string;
-  payment_method: 'cash' | 'online' | 'wallet';
-  fare_paise: number;
-}
+/** The POST /v1/bookings body: exactly the domain createBookingSchema input. */
+export type CreateBookingParams = CreateBookingInput;
 
 export interface BookingResponse {
   id: string;
@@ -56,6 +46,36 @@ export interface BookingResponse {
   delivery_pin: string;
   fare_paise: number;
   created_at: string;
+}
+
+/** A booking as GET /v1/bookings and GET /v1/bookings/:id return it to its customer. */
+export interface CustomerBooking {
+  id: string;
+  status: BookingStatus;
+  vehicle_type: VehicleType;
+  pickup: { coordinates: Coordinates; address: string; unit?: string };
+  dropoff: { coordinates: Coordinates; address: string; unit?: string };
+  sender_name: string;
+  sender_phone: string;
+  recipient_name: string;
+  recipient_phone: string;
+  payment_method: 'cash' | 'online' | 'wallet';
+  driver_notes?: string;
+  item?: ItemDetails;
+  distance_km: number;
+  duration_mins: number;
+  fare_paise: number;
+  pickup_otp?: string;
+  driver_id: string | null;
+  created_at: string;
+  updated_at: string;
+  completed_at?: string;
+}
+
+export interface BookingHistoryPage {
+  tab: BookingHistoryTab;
+  bookings: CustomerBooking[];
+  next_before: string | null;
 }
 
 export interface WalletSummary {
@@ -235,18 +255,37 @@ export const api = {
       console.warn('[API] Booking creation error, falling back to client simulation:', err);
       return {
         id: `AT-${Math.floor(10000 + Math.random() * 90000)}`,
-        customer_id: params.customer_id,
+        customer_id: '',
         driver_id: null,
         status: 'pending',
         vehicle_type: params.vehicle_type,
-        pickup_address: params.pickup_address,
-        dropoff_address: params.dropoff_address,
+        pickup_address: params.pickup.address,
+        dropoff_address: params.dropoff.address,
         pickup_otp: String(Math.floor(1000 + Math.random() * 9000)),
         delivery_pin: String(Math.floor(1000 + Math.random() * 9000)),
-        fare_paise: params.fare_paise,
+        fare_paise: 0,
         created_at: new Date().toISOString(),
       };
     }
+  },
+
+  /** The signed-in customer's bookings for one history tab. Throws on failure (caller shows retry). */
+  async listMyBookings(tab: BookingHistoryTab, before?: string): Promise<BookingHistoryPage> {
+    const qs = new URLSearchParams({ tab, limit: '20' });
+    if (before) qs.set('before', before);
+    const response = await fetch(`${BASE_URL}/v1/bookings?${qs.toString()}`, { headers: await authHeaders() });
+    if (!response.ok) throw new Error(`Order history request failed with HTTP ${response.status}`);
+    return await response.json();
+  },
+
+  /** One of the customer's bookings; null when it does not exist or is not theirs. Throws on network failure. */
+  async getMyBooking(id: string): Promise<CustomerBooking | null> {
+    const response = await fetch(`${BASE_URL}/v1/bookings/${encodeURIComponent(id)}`, {
+      headers: await authHeaders(),
+    });
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error(`Booking request failed with HTTP ${response.status}`);
+    return await response.json();
   },
 
   async getBooking(id: string): Promise<BookingResponse | null> {

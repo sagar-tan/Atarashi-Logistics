@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { WEIGHT_BAND_KG, parcelSizeForWeightBand } from '@atarashi/domain';
 import type {
   BookingStatus,
   CreateBookingInput,
@@ -18,6 +19,8 @@ export interface BookingRecord extends CreateBookingInput {
   distance_km: number;
   duration_mins: number;
   fare_paise: number;
+  /** Derived from item.weight_band when given (band upper bound), else null. */
+  weight_kg: number | null;
   pickup_otp: string;
   /** Issued at the drop-off (not at booking time); null until then. */
   delivery_otp: DeliveryOtpState | null;
@@ -26,6 +29,16 @@ export interface BookingRecord extends CreateBookingInput {
   created_at: string;
   updated_at: string;
   completed_at?: string;
+}
+
+/** Audit trail row; mirrors public.booking_events. */
+export interface BookingEventRecord {
+  id: string;
+  booking_id: string;
+  actor_id: string | null;
+  event_type: string;
+  details: Record<string, unknown>;
+  created_at: string;
 }
 
 export interface DriverStatusRecord extends DriverStatusInput {
@@ -96,6 +109,7 @@ export function withoutHandoverCodes(b: BookingRecord): Omit<BookingRecord, 'pic
 
 export class MemoryStore {
   private bookings: Map<string, BookingRecord> = new Map();
+  private bookingEvents: BookingEventRecord[] = [];
   private driverStatuses: Map<string, DriverStatusRecord> = new Map();
   private walletOrders: Map<string, WalletOrderRecord> = new Map();
   private walletLedger: Map<string, WalletLedgerEntry> = new Map();
@@ -121,6 +135,9 @@ export class MemoryStore {
 
     const booking: BookingRecord = {
       ...data,
+      // With item details, size comes from the weight band so the two can't disagree.
+      parcel_size: data.item ? parcelSizeForWeightBand(data.item.weight_band) : data.parcel_size,
+      weight_kg: data.item ? WEIGHT_BAND_KG[data.item.weight_band] : null,
       id,
       customer_id: customerId,
       distance_km: distanceKm,
@@ -138,12 +155,48 @@ export class MemoryStore {
     return booking;
   }
 
+  public recordBookingEvent(
+    bookingId: string,
+    actorId: string | null,
+    eventType: string,
+    details: Record<string, unknown> = {}
+  ): BookingEventRecord {
+    const event: BookingEventRecord = {
+      id: crypto.randomUUID(),
+      booking_id: bookingId,
+      actor_id: actorId,
+      event_type: eventType,
+      details,
+      created_at: new Date().toISOString(),
+    };
+    this.bookingEvents.push(event);
+    return event;
+  }
+
+  public listBookingEvents(bookingId: string): BookingEventRecord[] {
+    return this.bookingEvents.filter((e) => e.booking_id === bookingId);
+  }
+
   public getBooking(id: string): BookingRecord | undefined {
     return this.bookings.get(id);
   }
 
   public listBookings(): BookingRecord[] {
     return Array.from(this.bookings.values());
+  }
+
+  /** The customer's own bookings with one of the given statuses, newest first. */
+  public listBookingsForCustomer(
+    customerId: string,
+    statuses: readonly BookingStatus[],
+    limit: number,
+    before?: string
+  ): BookingRecord[] {
+    return this.listBookings()
+      .filter((b) => b.customer_id === customerId && statuses.includes(b.status))
+      .filter((b) => !before || b.created_at < before)
+      .sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0))
+      .slice(0, limit);
   }
 
   public listPendingBookings(): BookingRecord[] {
@@ -485,6 +538,7 @@ export class MemoryStore {
 
   public reset(): void {
     this.bookings.clear();
+    this.bookingEvents = [];
     this.driverStatuses.clear();
     this.walletOrders.clear();
     this.walletLedger.clear();

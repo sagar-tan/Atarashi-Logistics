@@ -27,7 +27,7 @@ const estimate = (overrides = {}) => ({
 test('every runtime export of index.js is declared in index.d.ts', () => {
   const dts = readFileSync(new URL('../src/index.d.ts', import.meta.url), 'utf8');
   for (const name of Object.keys(domain)) {
-    assert.match(dts, new RegExp(`export declare const ${name}\\b`), `${name} is missing from index.d.ts`);
+    assert.match(dts, new RegExp(`export declare (const|function) ${name}\\b`), `${name} is missing from index.d.ts`);
   }
 });
 

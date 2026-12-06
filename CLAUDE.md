@@ -89,6 +89,10 @@ For Expo packages, always use `npx expo install <pkg>` so versions match SDK 58.
 - **Emulator vs Device Target Protocol:** For all development iterations, edits, testing, and UI verification, **strictly use the Android Studio emulator** (`Pixel_9` / `emulator-5554`). Only install or deploy to a connected physical device via USB debugging when the user explicitly requests to test it themselves.
 - **Change log (non-negotiable):** every step is recorded in `NEW_Features.md` at the repo root. Each entry has a timestamp (IST), the request, the goal, and the changes made. Append it as part of the step, never skip it.
 
+## Decisions
+
+- **Two store apps, not one (2026-12-05).** Customer and driver ship as separate Play Store apps, like Rapido and Porter. There is no in-app role/mode switch. Reasons: only the driver app goes through Play's background-location review, a driver-app suspension cannot take down the customer app, and driver reviews stay off the customer rating. The customer app uses foreground ("while using the app") location only, for picking pickup and drop points. Never add `ACCESS_BACKGROUND_LOCATION` or a location foreground service to `apps/customer`. The driver app asks for background location once, in context (first "Go online", after an in-app disclosure), and tracks only while the driver is online.
+
 ## Known gaps and open questions
 
 - The README mentions Cloud Run as a future target, but only Render is configured.

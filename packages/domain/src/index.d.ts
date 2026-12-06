@@ -21,14 +21,52 @@ export interface HealthResponse {
 }
 export declare const healthResponseSchema: z.ZodType<HealthResponse>;
 
+
+export type BookingHistoryTab = 'ongoing' | 'completed' | 'cancelled';
+export declare const bookingHistoryTabSchema: z.ZodType<BookingHistoryTab>;
+export declare const BOOKING_STATUSES_BY_TAB: Record<BookingHistoryTab, BookingStatus[]>;
+
+export interface BookingHistoryQuery {
+  tab: BookingHistoryTab;
+  limit: number;
+  before?: string;
+}
+export declare const bookingHistoryQuerySchema: z.ZodType<BookingHistoryQuery>;
+
+export type GoodsType =
+  | 'documents' | 'food' | 'clothing' | 'electronics' | 'household' | 'medicines' | 'auto_parts' | 'other';
+export declare const goodsTypeSchema: z.ZodType<GoodsType>;
+export type GoodsValueBand = 'lt_1k' | '1k_5k' | '5k_20k' | '20k_50k' | 'gt_50k';
+export declare const goodsValueBandSchema: z.ZodType<GoodsValueBand>;
+export type WeightBand = 'lt_1kg' | '1_5kg' | '5_10kg' | '10_20kg' | '20_50kg' | '50_100kg' | 'gt_100kg';
+export declare const weightBandSchema: z.ZodType<WeightBand>;
+
+export interface ItemDetails {
+  goods_type: GoodsType;
+  value_band: GoodsValueBand;
+  weight_band: WeightBand;
+  upright: boolean;
+  fragile: boolean;
+}
+export declare const itemDetailsSchema: z.ZodType<ItemDetails>;
+export declare const WEIGHT_BAND_KG: Record<WeightBand, number>;
+export declare function parcelSizeForWeightBand(band: WeightBand): ParcelSize;
+
+export declare const DRIVER_NOTES_MAX: 500;
+export declare const driverNotesSchema: z.ZodType<string>;
+
+export declare const PROHIBITED_ITEMS_POLICY_VERSION: string;
+
 export interface CreateBookingInput {
   pickup: {
     coordinates: Coordinates;
     address: string;
+    unit?: string;
   };
   dropoff: {
     coordinates: Coordinates;
     address: string;
+    unit?: string;
   };
   vehicle_type: VehicleType;
   parcel_size: ParcelSize;
@@ -37,6 +75,10 @@ export interface CreateBookingInput {
   recipient_name: string;
   recipient_phone: string;
   payment_method: 'cash' | 'online' | 'wallet';
+  driver_notes?: string;
+  item?: ItemDetails;
+  prohibited_items_accepted: true;
+  prohibited_items_policy_version: string;
 }
 export declare const createBookingSchema: z.ZodType<CreateBookingInput>;
 

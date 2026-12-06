@@ -28,7 +28,8 @@
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW",
         "android.permission.READ_EXTERNAL_STORAGE",
-        "android.permission.WRITE_EXTERNAL_STORAGE"
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.WRITE_CONTACTS"
       ]
     },
     "web": {
@@ -46,6 +47,12 @@
         }
       ],
       "expo-secure-store",
+      [
+        "expo-contacts",
+        {
+          "contactsPermission": "Atarashi uses your contacts only when you tap \"Pick from contacts\", to fill the sender or receiver name and number."
+        }
+      ],
       "./plugins/with-release-signing"
     ],
     "experiments": {
