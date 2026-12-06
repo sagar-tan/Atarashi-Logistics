@@ -5,10 +5,16 @@ import { MemoryStore } from '../src/store/memory-store.js';
 import { normaliseIndianPhone } from '../src/routes/msg91.js';
 
 function fakeSupabase(
-  opts: { createError?: boolean; profile?: { id: string; email: string | null } | null } = {}
+  opts: {
+    createError?: boolean;
+    profile?: { id: string; email: string | null } | null;
+    /** How profiles.phone is stored; Supabase Auth writes it without '+'. */
+    storedPhone?: string;
+  } = {}
 ) {
   const profile = opts.profile === undefined ? { id: 'u1', email: 'real@x.in' } : opts.profile;
-  const calls: { created?: any; link?: any; updated?: any } = {};
+  const storedPhone = opts.storedPhone ?? '919876543210';
+  const calls: { created?: any; link?: any; updated?: any; phoneFilter?: string[] } = {};
   const client: any = {
     auth: {
       admin: {
@@ -27,7 +33,16 @@ function fakeSupabase(
       },
     },
     from: () => ({
-      select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: profile }) }) }),
+      select: () => ({
+        in: (_col: string, values: string[]) => {
+          calls.phoneFilter = values;
+          return {
+            limit: () => ({
+              maybeSingle: async () => ({ data: values.includes(storedPhone) ? profile : null }),
+            }),
+          };
+        },
+      }),
     }),
   };
   return { client, calls };
@@ -83,6 +98,17 @@ test('MSG91 OTP verification', async (t) => {
     const res = await post(app, { accessToken: 'x'.repeat(20) });
     assert.equal(res.json().is_new_user, false);
     assert.equal(calls.link.email, 'real@x.in');
+  });
+
+  await t.test('existing user is found whether profiles.phone has a leading + or not', async () => {
+    for (const storedPhone of ['919876543210', '+919876543210']) {
+      mockMsg91({ type: 'success', message: '919876543210' });
+      const { client, calls } = fakeSupabase({ createError: true, storedPhone });
+      const app = buildApp({ store: new MemoryStore(), supabase: client });
+      const res = await post(app, { accessToken: 'x'.repeat(20) });
+      assert.equal(res.statusCode, 200, `stored as ${storedPhone}`);
+      assert.equal(calls.link.email, 'real@x.in');
+    }
   });
 
   await t.test('legacy phone-only user: placeholder email is attached, no duplicate account', async () => {
