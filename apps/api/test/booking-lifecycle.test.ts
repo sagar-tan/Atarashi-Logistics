@@ -195,3 +195,35 @@ test('pickup and drop-off at the same place is rejected', async (t) => {
   });
   assert.equal(res.statusCode, 400);
 });
+
+test('admin overview, booking list and cancel', async (t) => {
+  const { app } = setup();
+  t.after(() => app.close());
+  const ADMIN = auth('test-admin-ops1');
+  const a = await book(app);
+  const b = await book(app);
+  await online(app, D1);
+  await accept(app, D1, a.id);
+
+  assert.equal((await app.inject({ method: 'GET', url: '/v1/admin/overview', headers: CUSTOMER })).statusCode, 403);
+  const overview = (await app.inject({ method: 'GET', url: '/v1/admin/overview', headers: ADMIN })).json();
+  assert.equal(overview.active_bookings, 2);
+  assert.equal(overview.waiting_for_driver, 1);
+  assert.equal(overview.drivers_online, 1);
+  assert.equal(overview.recent_bookings.length, 2);
+  assert.ok(!JSON.stringify(overview).includes('pickup_otp'), 'console never shows handover codes');
+  assert.equal(overview.recent_bookings.find((r: { id: string }) => r.id === a.id).driver.name, 'Driver One');
+
+  const list = (await app.inject({ method: 'GET', url: '/v1/admin/bookings?status=pending', headers: ADMIN })).json();
+  assert.deepEqual(list.items.map((r: { id: string }) => r.id), [b.id]);
+
+  const cancel = (body: object) =>
+    app.inject({ method: 'POST', url: `/v1/admin/bookings/${a.id}/cancel`, headers: ADMIN, payload: body });
+  assert.equal((await cancel({})).statusCode, 400, 'reason required');
+  const res = await cancel({ reason: 'Customer called support' });
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.json().status, 'cancelled');
+  assert.equal((await cancel({ reason: 'again' })).statusCode, 409);
+  // The driver is free again.
+  assert.equal((await app.inject({ method: 'GET', url: '/v1/driver/active', headers: D1 })).json().booking, null);
+});

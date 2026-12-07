@@ -199,18 +199,40 @@ export async function customerCancel(repo: BookingRepo, id: string, customerId: 
   return updated ? { success: true, booking: updated, statusCode: 200 } : raced();
 }
 
+/** Operations can cancel any booking that is not finished yet, with a reason for the audit trail. */
+export async function adminCancel(repo: BookingRepo, id: string, adminId: string, now: number, reason: string): Promise<LifecycleResult> {
+  const booking = await repo.get(id);
+  if (!booking) return fail(404, 'Booking not found');
+  if (booking.status === 'completed' || booking.status === 'cancelled' || booking.status === 'timed_out') {
+    return fail(409, `This booking is already ${booking.status.replace('_', ' ')}.`);
+  }
+  const updated = await repo.update(
+    id,
+    { status: booking.status },
+    { status: 'cancelled', cancelled_at: iso(now) },
+    iso(now),
+    { actor_id: adminId, event_type: 'cancelled_by_admin', from_status: booking.status, to_status: 'cancelled', details: { reason } }
+  );
+  return updated ? { success: true, booking: updated, statusCode: 200 } : raced();
+}
+
+/** Start of the current day in IST, as epoch ms. */
+export function istMidnight(now: number): number {
+  const IST_OFFSET_MS = 330 * 60 * 1000;
+  return Math.floor((now + IST_OFFSET_MS) / 86_400_000) * 86_400_000 - IST_OFFSET_MS;
+}
+
 /**
  * Today's completed trips (IST day). Gross fares: commission is not deducted until the pay model is
  * decided and stored in vehicle_pricing (admin-editable), never hard-coded here.
  */
 export async function driverEarningsToday(repo: BookingRepo, driverId: string, now: number) {
-  const IST_OFFSET_MS = 330 * 60 * 1000;
-  const istMidnight = Math.floor((now + IST_OFFSET_MS) / 86_400_000) * 86_400_000 - IST_OFFSET_MS;
-  const trips = await repo.completedByDriverSince(driverId, iso(istMidnight));
+  const since = istMidnight(now);
+  const trips = await repo.completedByDriverSince(driverId, iso(since));
   return {
     trips_count: trips.length,
     earnings_paise: trips.reduce((sum, t) => sum + t.fare_paise, 0),
     currency: 'INR' as const,
-    since: iso(istMidnight),
+    since: iso(since),
   };
 }

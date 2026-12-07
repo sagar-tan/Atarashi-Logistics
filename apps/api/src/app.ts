@@ -13,6 +13,7 @@ import { driverVerificationRoutes } from './routes/driver-verification.js';
 import { adminRoutes } from './routes/admin.js';
 import { moveRoutes } from './routes/moves.js';
 import { adminMoveRoutes } from './routes/admin-moves.js';
+import { adminBookingRoutes } from './routes/admin-bookings.js';
 import { MemoryMoveRepo, SupabaseMoveRepo, type MoveRepo } from './store/moves.js';
 import { MemoryBookingRepo, SupabaseBookingRepo, type BookingRepo } from './store/bookings.js';
 import { legalRoutes } from './routes/legal.js';
@@ -290,6 +291,7 @@ export function buildApp(opts: AppOptions = {}) {
   app.register(adminRoutes);
   app.register(moveRoutes);
   app.register(adminMoveRoutes);
+  app.register(adminBookingRoutes);
   app.register(legalRoutes);
 
   return app;

@@ -82,3 +82,15 @@ button:disabled{opacity:.6;cursor:default}
 .move-toolbar{display:flex;gap:10px;margin-bottom:10px}
 .move-toolbar label{display:flex;align-items:center;gap:8px;font-size:11px;font-weight:600;color:#3b5046}
 .move-toolbar select{border:1px solid #e1e7e1;border-radius:8px;padding:7px 10px;font:400 12px 'DM Sans';color:#193128;background:#fff}
+.booking-row{width:100%;display:grid;grid-template-columns:1fr 2fr 1fr 1.1fr .8fr;gap:10px;align-items:center;background:none;border:0;border-bottom:1px solid #f2f4f2;padding:11px;text-align:left;font:400 12px 'DM Sans';color:#233a2f;cursor:pointer}
+.booking-row:disabled{cursor:default}
+.booking-row:hover:not(:disabled){background:#f6f8f6}
+.booking-row.selected{background:#eaf3ed}
+.booking-row strong{display:block;font-size:12px}
+.booking-row small{display:block;font-size:10px;color:#89958e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.booking-route{min-width:0}
+.status-chip.booking-pending{background:#f6efe3;color:#946c2e}
+.status-chip.booking-assigned,.status-chip.booking-picked_up,.status-chip.booking-in_transit{background:#e8f0f6;color:#43598f}
+.status-chip.booking-completed{background:#e8f3eb;color:#31835e}
+.status-chip.booking-cancelled,.status-chip.booking-timed_out{background:#fbeeee;color:#a33b2f}
+.stat-card a{color:inherit}

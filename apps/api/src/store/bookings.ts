@@ -122,6 +122,14 @@ export interface BookingRepo {
    */
   update(id: string, expect: BookingExpectation, patch: BookingPatch, nowIso: string, event?: NewEvent): Promise<BookingRecord | null>;
   recordEvent(bookingId: string, event: NewEvent): Promise<void>;
+  /** Admin: every booking (optionally only these statuses), newest first. */
+  listAll(statuses: readonly BookingStatus[] | null, limit: number, before?: string): Promise<BookingRecord[]>;
+  /** Admin: number of bookings per status. */
+  countByStatus(): Promise<Partial<Record<BookingStatus, number>>>;
+  /** Admin: all bookings completed at or after `sinceIso`. */
+  completedSince(sinceIso: string): Promise<BookingRecord[]>;
+  /** Admin: drivers marked online whose last position is at or after `sinceIso`. */
+  onlineDrivers(sinceIso: string): Promise<DriverStatusRecord[]>;
   upsertDriverStatus(record: DriverStatusRecord): Promise<DriverStatusRecord>;
   getDriverStatus(driverId: string): Promise<DriverStatusRecord | null>;
 }
@@ -251,6 +259,31 @@ export class MemoryBookingRepo implements BookingRepo {
       details: e.details ?? {},
       created_at: new Date().toISOString(),
     });
+  }
+
+  async listAll(statuses: readonly BookingStatus[] | null, limit: number, before?: string) {
+    return [...this.bookings.values()]
+      .filter((b) => !statuses || statuses.includes(b.status))
+      .filter((b) => !before || b.created_at < before)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))
+      .slice(0, limit)
+      .map((b) => structuredClone(b));
+  }
+
+  async countByStatus() {
+    const counts: Partial<Record<BookingStatus, number>> = {};
+    for (const b of this.bookings.values()) counts[b.status] = (counts[b.status] ?? 0) + 1;
+    return counts;
+  }
+
+  async completedSince(sinceIso: string) {
+    return [...this.bookings.values()]
+      .filter((b) => b.status === 'completed' && (b.completed_at ?? '') >= sinceIso)
+      .map((b) => structuredClone(b));
+  }
+
+  async onlineDrivers(sinceIso: string) {
+    return [...this.drivers.values()].filter((d) => d.is_online && d.updated_at >= sinceIso).map((d) => ({ ...d }));
   }
 
   async upsertDriverStatus(record: DriverStatusRecord) {
@@ -566,6 +599,57 @@ export class SupabaseBookingRepo implements BookingRepo {
   async recordEvent(bookingId: string, e: NewEvent) {
     const { error } = await this.db.from('booking_events').insert(eventRow(bookingId, e));
     if (error) throw new Error(`booking_events insert failed: ${error.message}`);
+  }
+
+  async listAll(statuses: readonly BookingStatus[] | null, limit: number, before?: string) {
+    let q = this.db.from('bookings').select(BOOKING_COLUMNS).order('created_at', { ascending: false }).limit(limit);
+    if (statuses) q = q.in('status', statuses as BookingStatus[]);
+    if (before) q = q.lt('created_at', before);
+    const { data, error } = await q;
+    if (error) throw new Error(`admin bookings read failed: ${error.message}`);
+    // Admin views never show handover codes, so skip the codes table.
+    return (data as unknown as BookingRow[]).map((r) => rowToBooking(r, null));
+  }
+
+  async countByStatus() {
+    const statuses: BookingStatus[] = ['pending', 'assigned', 'picked_up', 'in_transit', 'completed', 'cancelled', 'timed_out'];
+    const counts: Partial<Record<BookingStatus, number>> = {};
+    await Promise.all(
+      statuses.map(async (st) => {
+        const { count, error } = await this.db.from('bookings').select('id', { count: 'exact', head: true }).eq('status', st);
+        if (error) throw new Error(`booking count failed: ${error.message}`);
+        counts[st] = count ?? 0;
+      })
+    );
+    return counts;
+  }
+
+  async completedSince(sinceIso: string) {
+    const { data, error } = await this.db
+      .from('bookings')
+      .select(BOOKING_COLUMNS)
+      .eq('status', 'completed')
+      .gte('completed_at', sinceIso);
+    if (error) throw new Error(`completed bookings read failed: ${error.message}`);
+    return (data as unknown as BookingRow[]).map((r) => rowToBooking(r, null));
+  }
+
+  async onlineDrivers(sinceIso: string) {
+    const { data, error } = await this.db
+      .from('driver_status')
+      .select('driver_id,is_online,current_lat,current_lng,heading,location_updated_at,updated_at')
+      .eq('is_online', true)
+      .gte('location_updated_at', sinceIso);
+    if (error) throw new Error(`online drivers read failed: ${error.message}`);
+    return (data as { driver_id: string; is_online: boolean; current_lat: number | null; current_lng: number | null; heading: number | null; location_updated_at: string | null; updated_at: string }[])
+      .filter((r) => r.current_lat != null && r.current_lng != null)
+      .map((r) => ({
+        driver_id: r.driver_id,
+        is_online: r.is_online,
+        location: { latitude: Number(r.current_lat), longitude: Number(r.current_lng) },
+        heading: Number(r.heading ?? 0),
+        updated_at: r.location_updated_at ?? r.updated_at,
+      }));
   }
 
   async upsertDriverStatus(r: DriverStatusRecord) {

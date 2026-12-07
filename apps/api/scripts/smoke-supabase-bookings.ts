@@ -63,6 +63,12 @@ async function main() {
   created.push(c.id);
   assert.equal((await customerCancel(repo, c.id, customerId, ++now)).statusCode, 200);
 
+  // Admin queries
+  assert.ok((await repo.listAll(null, 50)).some((x) => x.id === b.id));
+  assert.ok(((await repo.countByStatus()).completed ?? 0) >= 1);
+  assert.ok((await repo.completedSince(new Date(now - 60_000).toISOString())).some((x) => x.id === b.id));
+  assert.ok((await repo.onlineDrivers(new Date(Date.now() - 600_000).toISOString())).some((d) => d.driver_id === driverId));
+
   const { data: events } = await db.from('booking_events').select('event_type').eq('booking_id', b.id).order('created_at');
   console.log('events:', (events ?? []).map((e) => e.event_type).join(' > '));
   console.log('SMOKE OK');

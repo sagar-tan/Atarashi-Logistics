@@ -33,6 +33,51 @@ export interface VerificationDetail extends VerificationRow {
   };
 }
 
+export type BookingStatus = 'pending' | 'assigned' | 'picked_up' | 'in_transit' | 'completed' | 'cancelled' | 'timed_out';
+
+export interface BookingStop {
+  address: string;
+  unit?: string;
+  coordinates: { latitude: number; longitude: number };
+}
+
+/** A parcel booking as the console sees it (never the pickup/delivery codes). */
+export interface AdminBooking {
+  id: string;
+  status: BookingStatus;
+  vehicle_type: 'bike' | 'auto' | 'car' | 'pickup';
+  customer_id: string;
+  pickup: BookingStop;
+  dropoff: BookingStop;
+  sender_name: string;
+  sender_phone: string;
+  recipient_name: string;
+  recipient_phone: string;
+  payment_method: 'cash' | 'online' | 'wallet';
+  driver_notes?: string;
+  distance_km: number;
+  fare_paise: number;
+  driver: { id: string; name: string | null; vehicle_type: string | null; vehicle_registration_number: string | null } | null;
+  created_at: string;
+  accepted_at?: string;
+  completed_at?: string;
+  cancelled_at?: string;
+}
+
+export interface AdminOverview {
+  as_of: string;
+  bookings_by_status: Partial<Record<BookingStatus, number>>;
+  active_bookings: number;
+  waiting_for_driver: number;
+  completed_today: number;
+  completed_today_fares_paise: number;
+  drivers_online: number;
+  customers: number | null;
+  pending_driver_verifications: number;
+  open_move_requests: number;
+  recent_bookings: AdminBooking[];
+}
+
 export type MoveStatus =
   | 'requested'
   | 'quoted'
@@ -124,6 +169,17 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const adminApi = {
+  overview: () => request<AdminOverview>('/v1/admin/overview'),
+  listBookings: (status: BookingStatus | 'active' | 'all', before?: string) =>
+    request<{ items: AdminBooking[]; next_before: string | null }>(
+      `/v1/admin/bookings?status=${encodeURIComponent(status)}${before ? `&before=${encodeURIComponent(before)}` : ''}`
+    ),
+  cancelBooking: (id: string, reason: string) =>
+    request<AdminBooking>(`/v1/admin/bookings/${encodeURIComponent(id)}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+
   listVerifications: (status: VerificationStatus) =>
     request<{ review_sla_hours: number; items: VerificationRow[] }>(
       `/v1/admin/driver-verifications?status=${encodeURIComponent(status)}`

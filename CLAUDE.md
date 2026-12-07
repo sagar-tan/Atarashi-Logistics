@@ -89,6 +89,14 @@ For Expo packages, always use `npx expo install <pkg>` so versions match SDK 58.
 - **Emulator vs Device Target Protocol:** For all development iterations, edits, testing, and UI verification, **strictly use the Android Studio emulator** (`Pixel_9` / `emulator-5554`). Only install or deploy to a connected physical device via USB debugging when the user explicitly requests to test it themselves.
 - **Change log (non-negotiable):** every step is recorded in `NEW_Features.md` at the repo root. Each entry has a timestamp (IST), the request, the goal, and the changes made. Append it as part of the step, never skip it.
 
+## Phase 0 state (2026-12-07): no mock data
+
+- Bookings, booking events, pickup/delivery codes (`booking_handover_codes`, service role only) and driver status/location live in Supabase via `apps/api/src/store/bookings.ts`. The state machine is `apps/api/src/lib/booking-lifecycle.ts`. Memory repos are for tests only; the API refuses to start in production without Supabase.
+- `apps/api/scripts/smoke-supabase-bookings.ts` runs one full booking lifecycle against the real database and cleans up.
+- Customer app: honest booking flow (server fares, cash only), `orders/[id]` is the live tracker (polls every 5 s). Driver app: real GPS (foreground only), real jobs, pickup/delivery OTP. Admin: overview, bookings, driver verification, Packers & Movers.
+- Admin console is deployed on Vercel: https://atarashi-logistics-admin.vercel.app (project `atarashi-logistics-admin`, root `apps/admin`). Its origin must be in `ADMIN_ALLOWED_ORIGINS` on Render. Admin sign-in is email + password; the `admin` role is granted in `user_roles` by SQL only.
+- Rule: never add sample data, simulated progress or client-side fallbacks for server data. If the server can't answer, show the error.
+
 ## Decisions
 
 - **Two store apps, not one (2026-12-05).** Customer and driver ship as separate Play Store apps, like Rapido and Porter. There is no in-app role/mode switch. Reasons: only the driver app goes through Play's background-location review, a driver-app suspension cannot take down the customer app, and driver reviews stay off the customer rating. The customer app uses foreground ("while using the app") location only, for picking pickup and drop points. Never add `ACCESS_BACKGROUND_LOCATION` or a location foreground service to `apps/customer`. The driver app asks for background location once, in context (first "Go online", after an in-app disclosure), and tracks only while the driver is online.
