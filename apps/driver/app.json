@@ -54,6 +54,14 @@
           "cameraPermission": "Atarashi Driver needs the camera to photograph your Aadhaar card for verification.",
           "microphonePermission": false
         }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Atarashi Driver uses your location while you are online to show you delivery jobs near you and to share your position with the customer during a delivery.",
+          "isAndroidBackgroundLocationEnabled": false,
+          "isIosBackgroundLocationEnabled": false
+        }
       ]
     ],
     "experiments": {
