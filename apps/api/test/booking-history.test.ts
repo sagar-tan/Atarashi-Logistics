@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { BookingStatus, CreateBookingInput } from '@atarashi/domain';
 import { buildApp } from '../src/app.js';
-import { MemoryStore } from '../src/store/memory-store.js';
+import { MemoryBookingRepo, newBookingRecord } from '../src/store/bookings.js';
 
 const input: CreateBookingInput = {
   pickup: { coordinates: { latitude: 28.47, longitude: 77.5 }, address: 'Pari Chowk, Greater Noida' },
@@ -18,25 +18,25 @@ const input: CreateBookingInput = {
   prohibited_items_policy_version: 'test',
 };
 
-function seed(store: MemoryStore, customerId: string, status: BookingStatus, createdAt: string) {
-  const b = store.createBooking(customerId, input, 3, 10, 5000);
+async function seed(repo: MemoryBookingRepo, customerId: string, status: BookingStatus, createdAt: string) {
+  const b = newBookingRecord(customerId, input, { distance_km: 3, duration_mins: 10, fare_paise: 5000 }, '1234', createdAt);
   b.status = status;
-  b.created_at = createdAt;
-  return b;
+  if (status !== 'pending' && status !== 'cancelled' && status !== 'timed_out') b.driver_id = 'drv-1';
+  return repo.insert(b, []);
 }
 
 test('GET /v1/bookings lists only the caller\'s bookings per tab', async (t) => {
-  const store = new MemoryStore();
-  const app = buildApp({ store, logger: false, allowTestTokens: true });
+  const store = new MemoryBookingRepo();
+  const app = buildApp({ bookings: store, logger: false, allowTestTokens: true });
   t.after(() => app.close());
   const auth = { authorization: 'Bearer test-jwt-cust-a' };
 
-  const pending = seed(store, 'cust-a', 'pending', '2026-12-01T10:00:00.000Z');
-  const transit = seed(store, 'cust-a', 'in_transit', '2026-12-02T10:00:00.000Z');
-  const done = seed(store, 'cust-a', 'completed', '2026-11-30T10:00:00.000Z');
-  const cancelled = seed(store, 'cust-a', 'cancelled', '2026-11-29T10:00:00.000Z');
-  const timedOut = seed(store, 'cust-a', 'timed_out', '2026-11-28T10:00:00.000Z');
-  seed(store, 'cust-b', 'pending', '2026-12-03T10:00:00.000Z');
+  const pending = await seed(store, 'cust-a', 'pending', '2026-12-01T10:00:00.000Z');
+  const transit = await seed(store, 'cust-a', 'in_transit', '2026-12-02T10:00:00.000Z');
+  const done = await seed(store, 'cust-a', 'completed', '2026-11-30T10:00:00.000Z');
+  const cancelled = await seed(store, 'cust-a', 'cancelled', '2026-11-29T10:00:00.000Z');
+  const timedOut = await seed(store, 'cust-a', 'timed_out', '2026-11-28T10:00:00.000Z');
+  await seed(store, 'cust-b', 'pending', '2026-12-03T10:00:00.000Z');
 
   await t.test('rejects anonymous callers', async () => {
     const res = await app.inject({ method: 'GET', url: '/v1/bookings' });

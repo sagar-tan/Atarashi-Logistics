@@ -14,6 +14,7 @@ import { adminRoutes } from './routes/admin.js';
 import { moveRoutes } from './routes/moves.js';
 import { adminMoveRoutes } from './routes/admin-moves.js';
 import { MemoryMoveRepo, SupabaseMoveRepo, type MoveRepo } from './store/moves.js';
+import { MemoryBookingRepo, SupabaseBookingRepo, type BookingRepo } from './store/bookings.js';
 import { legalRoutes } from './routes/legal.js';
 import { MemoryStore, defaultStore } from './store/memory-store.js';
 import {
@@ -47,6 +48,8 @@ declare module 'fastify' {
     documents: DocumentStorage;
     /** Packers & Movers requests: Supabase in production, memory in tests/local without a key. */
     moves: MoveRepo;
+    /** Parcel bookings and driver status: Supabase in production, memory in tests. */
+    bookings: BookingRepo;
     config: ApiConfig;
     /** Current time in ms. Injectable so expiry and cooldown rules can be tested. */
     now: () => number;
@@ -65,6 +68,7 @@ export interface AppOptions extends FastifyServerOptions {
   verifications?: DriverVerificationRepo;
   documents?: DocumentStorage;
   moves?: MoveRepo;
+  bookings?: BookingRepo;
   config?: Partial<ApiConfig>;
   now?: () => number;
   /**
@@ -104,6 +108,7 @@ export function buildApp(opts: AppOptions = {}) {
     verifications: injectedVerifications,
     documents: injectedDocuments,
     moves: injectedMoves,
+    bookings: injectedBookings,
     config: configOverrides,
     now = Date.now,
     ...fastifyOpts
@@ -128,6 +133,12 @@ export function buildApp(opts: AppOptions = {}) {
       : supabaseUrl && supabaseKey
       ? createClient(supabaseUrl, supabaseKey)
       : null;
+
+  // A production server without its database would take real bookings into memory and lose them on the
+  // next restart. Refuse to start instead.
+  if (process.env.NODE_ENV === 'production' && !supabaseClient && opts.supabase === undefined) {
+    throw new Error('SUPABASE_URL and SUPABASE_SECRET_KEY must be set in production');
+  }
 
   // Browser clients (the admin console) send an Authorization header, which triggers a CORS preflight.
   // Only listed origins are allowed. The mobile apps send no Origin header and are unaffected.
@@ -159,6 +170,11 @@ export function buildApp(opts: AppOptions = {}) {
   app.decorate(
     'moves',
     injectedMoves ?? (supabaseClient ? new SupabaseMoveRepo(supabaseClient) : new MemoryMoveRepo(store))
+  );
+
+  app.decorate(
+    'bookings',
+    injectedBookings ?? (supabaseClient ? new SupabaseBookingRepo(supabaseClient) : new MemoryBookingRepo())
   );
 
   // Fastify onRequest auth preHandler hook

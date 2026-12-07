@@ -12,11 +12,6 @@
     },
     "android": {
       "package": "com.atarashi.customer",
-      "config": {
-        "googleMaps": {
-          "apiKey": "AIzaSyBR9AAM_0obBJGPKnS6KipiZ-_IM8VXfWU"
-        }
-      },
       "adaptiveIcon": {
         "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/images/android-icon-foreground.png",

@@ -39,6 +39,7 @@ import {
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Animated,
   Dimensions,
   GestureResponderEvent,
@@ -66,7 +67,6 @@ import Svg, {
 
 import { PillButton } from '@/components/ui/pill-button';
 import {
-  BENGALURU_LOGISTICS_HUBS,
   LocationPrediction,
   fetchPlaceDetails,
   reverseGeocodeCoordinates,
@@ -113,8 +113,7 @@ export function LocationPickerModal({
   const [isMapImageLoading, setIsMapImageLoading] = useState(false);
 
   const GOOGLE_MAPS_KEY =
-    process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY ||
-    'AIzaSyBR9AAM_0obBJGPKnS6KipiZ-_IM8VXfWU';
+    process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY ?? '';
 
   const satelliteMapUrl = React.useMemo(() => {
     const lat = mapCenterCoords.latitude;
@@ -280,7 +279,13 @@ export function LocationPickerModal({
     const center = mapCenterCoordsRef.current;
     const currentZoom = zoomLevelRef.current;
 
-    const metersPerPixel = 0.58 * Math.pow(2, 18 - currentZoom);
+    // Web Mercator ground resolution of the 640x500 static map, divided by how far contentFit="cover"
+    // stretches it to fill the image box below. This is metres per screen dp, not a guess.
+    const boxW = Math.max(SCREEN_WIDTH * 2.5, 960);
+    const boxH = Math.max(mapViewportHeight * 2.5, 800);
+    const coverScale = Math.max(boxW / 640, boxH / 500);
+    const metersPerPixel =
+      (156543.03392 * Math.cos((center.latitude * Math.PI) / 180)) / Math.pow(2, currentZoom) / coverScale;
     const latDelta = (dy * metersPerPixel) / 111000;
     const lngDelta =
       -(dx * metersPerPixel) /
@@ -299,8 +304,8 @@ export function LocationPickerModal({
     setSelectedAddress(address);
     setLandmarkName(landmark);
 
-    // If panned significantly (> 140px from image center), re-center tile smoothly
-    if (Math.hypot(dx, dy) > 140) {
+    // Always re-centre on the new point so the map under the pin is exactly what will be booked.
+    {
       mapCenterCoordsRef.current = newCoords;
       setMapCenterCoords(newCoords);
       currentPanRef.current = { x: 0, y: 0 };
@@ -414,20 +419,17 @@ export function LocationPickerModal({
   // Prediction item selection
   const handleSelectPrediction = async (item: LocationPrediction) => {
     Keyboard.dismiss();
-    let coords = item.coordinates;
     let fullAddr = item.fullAddress;
-    let primary = item.primaryText;
+    const primary = item.primaryText;
 
-    // Fetch high-precision GPS coordinates from Google Places if available
-    if (item.id && !item.id.startsWith('blr_')) {
-      const details = await fetchPlaceDetails(item.id, fullAddr);
-      if (details) {
-        coords = details.coordinates;
-        if (details.address) {
-          fullAddr = details.address;
-        }
-      }
+    // The exact point always comes from Google. Without it there is no safe pin, so say so.
+    const details = item.coordinates ? null : await fetchPlaceDetails(item.id, fullAddr);
+    const coords = item.coordinates ?? details?.coordinates;
+    if (!coords) {
+      Alert.alert('Could not find that place', 'Try another search, or move the map to the exact spot.');
+      return;
     }
+    if (details?.address) fullAddr = details.address;
 
     selectedCoordsRef.current = coords;
     mapCenterCoordsRef.current = coords;
@@ -581,42 +583,6 @@ export function LocationPickerModal({
           keyboardShouldPersistTaps="handled"
           scrollEnabled={!isFullscreen}
         >
-          {/* Quick Hub Chips (shown when not fullscreen) */}
-          {!isFullscreen && (
-            <View style={styles.quickHubsSection}>
-              <Text style={styles.sectionHeading}>Quick Logistics Hubs</Text>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.chipsScroll}
-              >
-                {BENGALURU_LOGISTICS_HUBS.map((hub) => {
-                  const isSelected = selectedAddress.includes(hub.primaryText);
-                  return (
-                    <TouchableOpacity
-                      key={hub.id}
-                      style={[styles.chip, isSelected && styles.chipSelected]}
-                      onPress={() => handleSelectPrediction(hub)}
-                    >
-                      <MapPin
-                        size={12}
-                        color={isSelected ? WHITE : colors.textSecondary}
-                      />
-                      <Text
-                        style={[
-                          styles.chipText,
-                          isSelected && styles.chipTextSelected,
-                        ]}
-                      >
-                        {hub.primaryText}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
-            </View>
-          )}
-
           {/* Map Viewport Card */}
           <View
             style={[

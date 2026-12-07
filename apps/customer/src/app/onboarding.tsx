@@ -21,28 +21,21 @@ import {
   CheckCircle2,
   Clock,
   Compass,
-  Gift,
   HelpCircle,
   Mail,
   MapPin,
   Package,
   ShieldCheck,
-  Sparkles,
   Truck,
   User,
 } from 'lucide-react-native';
 import { useAuth } from '@/context/AuthContext';
 import { supabase } from '@/lib/supabase';
+import { SERVICE_CITIES } from '@/lib/cities';
 import { theme } from '@/theme/theme';
 
-const INDIAN_HUBS = [
-  { id: 'Bengaluru', label: 'Bengaluru', hubCode: 'BLR' },
-  { id: 'Mumbai', label: 'Mumbai', hubCode: 'BOM' },
-  { id: 'Delhi-NCR', label: 'Delhi-NCR', hubCode: 'DEL' },
-  { id: 'Hyderabad', label: 'Hyderabad', hubCode: 'HYD' },
-  { id: 'Chennai', label: 'Chennai', hubCode: 'MAA' },
-  { id: 'Pune', label: 'Pune', hubCode: 'PNQ' },
-];
+// Only the cities Atarashi operates in. Kept in lib/cities.ts so the home screen uses the same list.
+const INDIAN_HUBS = SERVICE_CITIES.map((c) => ({ id: c.id, label: c.label }));
 
 const VEHICLE_OPTIONS = [
   { id: 'bike', label: '2 Wheeler', desc: 'Up to 20kg • Express' },
@@ -67,7 +60,7 @@ export default function OnboardingScreen() {
   );
   const [companyName, setCompanyName] = useState(initialProfile?.company_name || '');
   const [gstin, setGstin] = useState(initialProfile?.gstin || '');
-  const [city, setCity] = useState(initialProfile?.city || 'Bengaluru');
+  const [city, setCity] = useState(initialProfile?.city || SERVICE_CITIES[0].id);
   const [defaultAddress, setDefaultAddress] = useState(initialProfile?.default_address || '');
   const [defaultPincode, setDefaultPincode] = useState(initialProfile?.default_pincode || '');
   const [preferredVehicle, setPreferredVehicle] = useState<'bike' | 'auto' | 'car' | 'pickup'>(
@@ -474,7 +467,7 @@ export default function OnboardingScreen() {
                 <Building2 size={18} color="#64748B" style={styles.inputIcon} />
                 <TextInput
                   style={styles.textInput}
-                  placeholder="e.g. 100ft Road, Indiranagar, Bengaluru"
+                  placeholder="e.g. Plot 12, Alpha 1, Greater Noida"
                   placeholderTextColor="#94A3B8"
                   value={defaultAddress}
                   onChangeText={setDefaultAddress}
@@ -574,7 +567,7 @@ export default function OnboardingScreen() {
         {currentStep === 'celebration' && (
           <View style={[styles.card, styles.celebrationCard]}>
             <View style={styles.giftIconCircle}>
-              <Gift size={40} color="#0F172A" />
+              <CheckCircle2 size={40} color="#0F172A" />
             </View>
             <Text style={styles.celebrationTitle}>
               You're Ready to Ship, {fullName || 'Customer'}!
@@ -583,30 +576,6 @@ export default function OnboardingScreen() {
               Your Atarashi account is active in {city}.
             </Text>
 
-            <View style={styles.bonusBanner}>
-              <Sparkles size={24} color="#0F172A" />
-              <View style={{ flex: 1, marginLeft: 12 }}>
-                <Text style={styles.bonusTitle}>₹500 Welcome Bonus Credited</Text>
-                <Text style={styles.bonusDesc}>
-                  50,000 paise bonus ready in your wallet for immediate parcel booking.
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.featurePillList}>
-              <View style={styles.featurePill}>
-                <CheckCircle2 size={16} color="#0F172A" />
-                <Text style={styles.featurePillText}>Instant Driver Pairing</Text>
-              </View>
-              <View style={styles.featurePill}>
-                <CheckCircle2 size={16} color="#0F172A" />
-                <Text style={styles.featurePillText}>Live Route Telemetry</Text>
-              </View>
-              <View style={styles.featurePill}>
-                <CheckCircle2 size={16} color="#0F172A" />
-                <Text style={styles.featurePillText}>Zero Surge Pricing</Text>
-              </View>
-            </View>
           </View>
         )}
 

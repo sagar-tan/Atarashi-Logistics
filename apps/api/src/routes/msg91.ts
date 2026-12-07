@@ -86,8 +86,20 @@ export const msg91Routes: FastifyPluginAsync = async (app) => {
         app.log.error({ error: created.error }, 'MSG91 login: createUser failed and no profile found');
         return reply.status(500).send({ error: 'Could not create session' });
       }
-      if (profile.email) {
-        linkEmail = profile.email;
+      // The link is minted for the email on the AUTH user, never profiles.email: profiles.email is
+      // client-editable, and trusting it would let anyone set another user's address and sign in as them.
+      const { data: authUser, error: authError } = await admin.getUserById(profile.id);
+      if (authError || !authUser?.user) {
+        app.log.error({ error: authError }, 'MSG91 login: auth user for profile not found');
+        return reply.status(500).send({ error: 'Could not create session' });
+      }
+      // The auth user must actually own this phone (Supabase stores it without '+').
+      if ((authUser.user.phone ?? '').replace(/\D/g, '') !== phone.replace(/\D/g, '')) {
+        app.log.error('MSG91 login: profile phone does not match the auth user phone');
+        return reply.status(500).send({ error: 'Could not create session' });
+      }
+      if (authUser.user.email) {
+        linkEmail = authUser.user.email;
       } else {
         // Legacy phone-only account (e.g. earlier Supabase SMS login): give it the placeholder
         // email so the magic link resolves to THIS user instead of creating a new one.

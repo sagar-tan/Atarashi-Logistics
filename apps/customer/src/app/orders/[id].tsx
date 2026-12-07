@@ -1,30 +1,40 @@
 /**
- * Order detail: status, route, contacts, fare and payment for one of the customer's bookings,
- * the pickup OTP while it is still useful, and "Place order again".
+ * Order detail and live tracking for one of the customer's bookings. Everything on this screen comes from
+ * GET /v1/bookings/:id; while the order is active it is re-read every few seconds, so the status, driver
+ * and driver position are always the server's. Nothing here advances on its own.
  */
 
-import { router, useLocalSearchParams } from 'expo-router';
-import { ArrowDown, ArrowLeft, ArrowUp, RotateCcw, Repeat } from 'lucide-react-native';
-import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Image } from 'expo-image';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { ArrowDown, ArrowLeft, ArrowUp, Phone, RotateCcw, Repeat, X } from 'lucide-react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Linking, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { GOODS_TYPE_LABEL, VALUE_BAND_LABEL, WEIGHT_BAND_LABEL } from '@/components/item-details-card';
 import { NeomorphCard } from '@/components/ui/neomorph-card';
 import { PillButton } from '@/components/ui/pill-button';
-import { api, type CustomerBooking } from '@/lib/api';
-import {
-  PAYMENT_LABEL,
-  STATUS_LABEL,
-  VEHICLE_LABEL,
-  formatOrderDate,
-  formatPaise,
-} from '@/lib/order-format';
+import { ApiError, api, type CustomerBooking } from '@/lib/api';
+import { PAYMENT_LABEL, STATUS_LABEL, VEHICLE_LABEL, formatOrderDate, formatPaise } from '@/lib/order-format';
 import { goHome } from '@/lib/post-auth';
 import { setReorderDraft } from '@/lib/reorder';
 import { theme } from '@/theme/theme';
 
 const { colors, spacing, radius } = theme;
+
+const ACTIVE = new Set(['pending', 'assigned', 'picked_up', 'in_transit']);
+const POLL_MS = 5000;
+const MAPS_KEY = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY ?? '';
+
+const STATUS_HINT: Record<string, string> = {
+  pending: 'We are looking for a driver near your pickup point. This screen updates by itself.',
+  assigned: 'Your driver is on the way to the pickup point.',
+  picked_up: 'Your parcel has been picked up.',
+  in_transit: 'Your parcel is on the way to the drop-off.',
+  completed: 'Delivered.',
+  cancelled: 'This order was cancelled.',
+  timed_out: 'No driver accepted this order in time. You have not been charged.',
+};
 
 function Row({ label, value }: { label: string; value: string }) {
   return (
@@ -35,26 +45,71 @@ function Row({ label, value }: { label: string; value: string }) {
   );
 }
 
+/** Google Static Maps image with the real pickup, drop and (when known) driver positions. */
+function trackingMapUrl(order: CustomerBooking): string | null {
+  if (!MAPS_KEY) return null;
+  const p = order.pickup.coordinates;
+  const d = order.dropoff.coordinates;
+  const markers = [
+    `markers=color:black|label:P|${p.latitude},${p.longitude}`,
+    `markers=color:red|label:D|${d.latitude},${d.longitude}`,
+  ];
+  const loc = order.driver?.location;
+  if (loc) markers.push(`markers=color:green|label:V|${loc.latitude},${loc.longitude}`);
+  return `https://maps.googleapis.com/maps/api/staticmap?size=640x320&scale=2&${markers.join('&')}&key=${MAPS_KEY}`;
+}
+
+function minutesAgo(iso: string): number {
+  return Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
+}
+
 export default function OrderDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const [order, setOrder] = useState<CustomerBooking | null>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'missing' | 'error'>('loading');
+  const [refreshError, setRefreshError] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const load = useCallback(async () => {
-    if (!id) return;
-    setState('loading');
-    try {
-      const b = await api.getMyBooking(id);
-      setOrder(b);
-      setState(b ? 'ready' : 'missing');
-    } catch {
-      setState('error');
-    }
-  }, [id]);
+  const load = useCallback(
+    async (quiet = false) => {
+      if (!id) return;
+      if (!quiet) setState('loading');
+      try {
+        const b = await api.getMyBooking(id);
+        setOrder(b);
+        setState(b ? 'ready' : 'missing');
+        setRefreshError(false);
+      } catch {
+        // A failed background refresh keeps the last known state on screen and says so.
+        if (quiet) setRefreshError(true);
+        else setState('error');
+      }
+    },
+    [id]
+  );
 
   useEffect(() => {
     load();
   }, [load]);
+
+  // Poll only while this screen is focused and the order can still change.
+  const isActive = order ? ACTIVE.has(order.status) : false;
+  useFocusEffect(
+    useCallback(() => {
+      if (!isActive) return;
+      let stopped = false;
+      const tick = async () => {
+        await load(true);
+        if (!stopped) timer.current = setTimeout(tick, POLL_MS);
+      };
+      timer.current = setTimeout(tick, POLL_MS);
+      return () => {
+        stopped = true;
+        if (timer.current) clearTimeout(timer.current);
+      };
+    }, [isActive, load])
+  );
 
   const placeAgain = () => {
     if (!order) return;
@@ -62,7 +117,35 @@ export default function OrderDetailScreen() {
     goHome();
   };
 
+  const confirmCancel = () => {
+    if (!order) return;
+    Alert.alert('Cancel this order?', 'You can cancel until the driver picks up the parcel.', [
+      { text: 'Keep order', style: 'cancel' },
+      {
+        text: 'Cancel order',
+        style: 'destructive',
+        onPress: async () => {
+          setCancelling(true);
+          try {
+            setOrder(await api.cancelBooking(order.id));
+          } catch (err) {
+            Alert.alert('Could not cancel', err instanceof ApiError ? err.message : 'Please try again.');
+            load(true);
+          } finally {
+            setCancelling(false);
+          }
+        },
+      },
+    ]);
+  };
+
+  const call = (phone: string | null | undefined) => {
+    if (phone) Linking.openURL(`tel:${phone}`);
+  };
+
   const showPickupOtp = order && (order.status === 'pending' || order.status === 'assigned') && order.pickup_otp;
+  const canCancel = order && (order.status === 'pending' || order.status === 'assigned');
+  const mapUrl = order && isActive ? trackingMapUrl(order) : null;
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right', 'bottom']}>
@@ -71,7 +154,7 @@ export default function OrderDetailScreen() {
           style={styles.backButton}
           onPress={() => (router.canGoBack() ? router.back() : goHome())}
           accessibilityRole="button"
-          accessibilityLabel="Back to orders"
+          accessibilityLabel="Back"
         >
           <ArrowLeft size={20} color={colors.textPrimary} />
         </TouchableOpacity>
@@ -97,7 +180,7 @@ export default function OrderDetailScreen() {
                 variant="outline"
                 size="sm"
                 icon={<RotateCcw size={15} color={colors.textPrimary} />}
-                onPress={load}
+                onPress={() => load()}
               />
             ) : null}
           </NeomorphCard>
@@ -105,19 +188,75 @@ export default function OrderDetailScreen() {
       ) : order ? (
         <ScrollView contentContainerStyle={styles.body}>
           <NeomorphCard style={styles.card}>
-            <Text style={styles.status}>{STATUS_LABEL[order.status]}</Text>
+            <View style={styles.statusRow}>
+              <Text style={styles.status}>{STATUS_LABEL[order.status]}</Text>
+              {isActive ? <ActivityIndicator size="small" color={colors.textSecondary} /> : null}
+            </View>
+            <Text style={styles.hint}>{STATUS_HINT[order.status]}</Text>
             <Text style={styles.meta}>
               Booked {formatOrderDate(order.created_at)}
+              {order.status === 'pending' ? ` · ${minutesAgo(order.created_at)} min ago` : ''}
               {order.completed_at ? ` · Delivered ${formatOrderDate(order.completed_at)}` : ''}
+              {order.cancelled_at ? ` · Cancelled ${formatOrderDate(order.cancelled_at)}` : ''}
             </Text>
+            {refreshError ? (
+              <Text style={styles.warning}>Connection lost. Showing the last update; retrying…</Text>
+            ) : null}
             {showPickupOtp ? (
               <View style={styles.otpBox}>
                 <Text style={styles.otpLabel}>PICKUP OTP</Text>
                 <Text style={styles.otpValue}>{order.pickup_otp}</Text>
-                <Text style={styles.otpHint}>Share this with the driver at pickup.</Text>
+                <Text style={styles.otpHint}>Give this code to the driver when they collect the parcel.</Text>
               </View>
             ) : null}
+            {order.status === 'in_transit' && order.delivery_otp ? (
+              <View style={[styles.otpBox, styles.otpBoxDelivery]}>
+                <Text style={styles.otpLabel}>DELIVERY OTP</Text>
+                <Text style={styles.otpValue}>{order.delivery_otp.code}</Text>
+                <Text style={styles.otpHint}>
+                  The receiver gives this code to the driver at the drop-off. Valid until{' '}
+                  {formatOrderDate(order.delivery_otp.expires_at)}.
+                </Text>
+              </View>
+            ) : order.status === 'in_transit' ? (
+              <Text style={styles.otpHint}>The delivery OTP appears here when the driver reaches the drop-off.</Text>
+            ) : null}
           </NeomorphCard>
+
+          {order.driver ? (
+            <NeomorphCard style={styles.card}>
+              <Text style={styles.sectionLabel}>YOUR DRIVER</Text>
+              <View style={styles.driverRow}>
+                <View style={styles.driverCopy}>
+                  <Text style={styles.driverName}>{order.driver.name ?? 'Atarashi driver'}</Text>
+                  <Text style={styles.meta}>
+                    {order.driver.vehicle_type ? VEHICLE_LABEL[order.driver.vehicle_type] : ''}
+                    {order.driver.vehicle_registration_number ? ` · ${order.driver.vehicle_registration_number}` : ''}
+                  </Text>
+                  {order.driver.location ? (
+                    <Text style={styles.meta}>Location updated {formatOrderDate(order.driver.location.updated_at)}</Text>
+                  ) : null}
+                </View>
+                {order.driver.phone ? (
+                  <TouchableOpacity
+                    style={styles.callButton}
+                    onPress={() => call(order.driver?.phone)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Call driver"
+                  >
+                    <Phone size={18} color={colors.onDark} />
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            </NeomorphCard>
+          ) : null}
+
+          {mapUrl ? (
+            <NeomorphCard style={styles.mapCard}>
+              <Image source={{ uri: mapUrl }} style={styles.map} contentFit="cover" />
+              <Text style={styles.mapLegend}>P pickup · D drop-off{order.driver?.location ? ' · V driver' : ''}</Text>
+            </NeomorphCard>
+          ) : null}
 
           <NeomorphCard style={styles.card}>
             <View style={styles.stopRow}>
@@ -154,7 +293,7 @@ export default function OrderDetailScreen() {
 
           <NeomorphCard style={styles.card}>
             <Row label="Vehicle" value={VEHICLE_LABEL[order.vehicle_type]} />
-            <Row label="Distance" value={`${order.distance_km} km`} />
+            <Row label="Distance" value={`${order.distance_km.toFixed(1)} km`} />
             <Row label="Payment" value={PAYMENT_LABEL[order.payment_method]} />
             {order.item ? (
               <>
@@ -173,21 +312,33 @@ export default function OrderDetailScreen() {
             ) : null}
             {order.driver_notes ? <Row label="Note to driver" value={order.driver_notes} /> : null}
             <View style={styles.totalRow}>
-              <Text style={styles.totalLabel}>
-                {order.status === 'completed' ? 'Fare' : 'Estimated fare'}
-              </Text>
+              <Text style={styles.totalLabel}>{order.status === 'completed' ? 'Fare' : 'Estimated fare'}</Text>
               <Text style={styles.totalValue}>{formatPaise(order.fare_paise)}</Text>
             </View>
           </NeomorphCard>
 
-          <PillButton
-            title="Place order again"
-            variant="dark"
-            size="md"
-            icon={<Repeat size={16} color={colors.onDark} />}
-            iconPosition="left"
-            onPress={placeAgain}
-          />
+          {canCancel ? (
+            <PillButton
+              title={cancelling ? 'Cancelling…' : 'Cancel order'}
+              variant="outline"
+              size="md"
+              disabled={cancelling}
+              icon={<X size={16} color={colors.textPrimary} />}
+              iconPosition="left"
+              onPress={confirmCancel}
+            />
+          ) : null}
+
+          {!isActive ? (
+            <PillButton
+              title="Place order again"
+              variant="dark"
+              size="md"
+              icon={<Repeat size={16} color={colors.onDark} />}
+              iconPosition="left"
+              onPress={placeAgain}
+            />
+          ) : null}
         </ScrollView>
       ) : null}
     </SafeAreaView>
@@ -210,15 +361,34 @@ const styles = StyleSheet.create({
   title: { fontSize: 18, fontWeight: '800', color: colors.textPrimary },
   subtitle: { fontSize: 12, fontWeight: '600', color: colors.textSecondary },
   loader: { marginTop: spacing.xl },
-  body: { padding: spacing.md, gap: 12 },
+  body: { padding: spacing.md, gap: 12, paddingBottom: spacing.xl },
   card: { padding: spacing.md, gap: 10, borderRadius: radius.xl },
   message: { fontSize: 14, color: colors.textSecondary },
+  statusRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   status: { fontSize: 20, fontWeight: '800', color: colors.textPrimary },
+  hint: { fontSize: 13, color: colors.textPrimary, lineHeight: 19 },
   meta: { fontSize: 12, color: colors.textSecondary },
+  warning: { fontSize: 12, fontWeight: '700', color: colors.error },
   otpBox: { marginTop: 4, padding: 12, borderRadius: radius.md, backgroundColor: colors.surfaceSubtle },
+  otpBoxDelivery: { backgroundColor: colors.primaryLight },
   otpLabel: { fontSize: 10, fontWeight: '800', color: colors.textSecondary, letterSpacing: 1 },
   otpValue: { fontSize: 26, fontWeight: '800', color: colors.textPrimary, letterSpacing: 6, marginTop: 2 },
   otpHint: { fontSize: 12, color: colors.textSecondary, marginTop: 2 },
+  sectionLabel: { fontSize: 10, fontWeight: '800', color: colors.textSecondary, letterSpacing: 1 },
+  driverRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  driverCopy: { flex: 1, gap: 2 },
+  driverName: { fontSize: 16, fontWeight: '800', color: colors.textPrimary },
+  callButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: colors.dark,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mapCard: { padding: 0, overflow: 'hidden', borderRadius: radius.xl },
+  map: { width: '100%', height: 180 },
+  mapLegend: { fontSize: 11, color: colors.textSecondary, padding: 8 },
   stopRow: { flexDirection: 'row', gap: 10 },
   stopIcon: {
     width: 24,

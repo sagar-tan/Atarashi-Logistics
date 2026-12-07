@@ -105,7 +105,7 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
         // Step 1: Personal Profile (Full Name, Contact, Account Type)
         // Step 2: Hub & Address (City, Street, Pincode)
         // Step 3 (Conditional): Business Details if account_type === 'business'
-        // Step 4: Welcome & ₹500 Delivery Credit Activation
+        // Step 4: Welcome screen
         stepsRequired = ['profile', 'location'];
         if (profile.account_type === 'business') {
           stepsRequired.push('business');
@@ -159,60 +159,10 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
 
     const body = parseResult.data;
 
-    // Server-authoritative update in live Supabase
-    if (app.supabase) {
-      try {
-        const updatePayload: Record<string, any> = {
-          full_name: body.full_name,
-          onboarding_completed: true,
-          account_type: body.account_type,
-          city: body.city,
-          default_address: body.default_address,
-          preferred_vehicle: body.preferred_vehicle || 'bike',
-          updated_at: new Date().toISOString(),
-        };
-        if (body.email) updatePayload.email = body.email;
-        if (body.phone) updatePayload.phone = body.phone;
-        if (body.company_name) updatePayload.company_name = body.company_name;
-        if (body.gstin) updatePayload.gstin = body.gstin;
-        if (body.default_pincode) updatePayload.default_pincode = body.default_pincode;
-
-        const { error } = await app.supabase
-          .from('profiles')
-          .update(updatePayload)
-          .eq('id', user.id);
-
-        if (error) {
-          app.log.error({ error }, 'Failed to update profile in supabase');
-        }
-
-        // Check if welcome bonus credit already given in wallet_ledger
-        const welcomeKey = `welcome_credit_${user.id}`;
-        const { data: existingCredit } = await app.supabase
-          .from('wallet_ledger')
-          .select('id')
-          .eq('idempotency_key', welcomeKey)
-          .maybeSingle();
-
-        if (!existingCredit) {
-          // Credit 50,000 paise (₹500) welcome bonus
-          await app.supabase.from('wallet_ledger').insert({
-            user_id: user.id,
-            amount_paise: 50000,
-            entry_type: 'credit',
-            idempotency_key: welcomeKey,
-          });
-        }
-      } catch (err) {
-        app.log.error({ err }, 'Error completing onboarding in supabase');
-      }
-    }
-
-    // Also update MemoryStore
-    const updatedProfile = app.store.upsertProfile(user.id, {
+    // Server-authoritative update. The phone is never taken from the body: it is the verified login phone.
+    // Email is not written here either: profiles.email must not drive sign-in (see msg91.ts).
+    const fields = {
       full_name: body.full_name,
-      email: body.email || null,
-      phone: body.phone || null,
       account_type: body.account_type,
       company_name: body.company_name || null,
       gstin: body.gstin || null,
@@ -221,16 +171,23 @@ export const userRoutes: FastifyPluginAsync = async (app) => {
       default_pincode: body.default_pincode || null,
       preferred_vehicle: body.preferred_vehicle || 'bike',
       onboarding_completed: true,
-    });
+    };
 
-    // Credit welcome in memory store
-    app.store.topupWallet(user.id, 50000, `welcome_credit_${user.id}`);
+    if (app.supabase) {
+      const { data, error } = await app.supabase
+        .from('profiles')
+        .update({ ...fields, updated_at: new Date().toISOString() })
+        .eq('id', user.id)
+        .select('*')
+        .maybeSingle();
+      if (error || !data) {
+        request.log.error({ error }, 'Failed to save onboarding profile');
+        return reply.status(500).send({ error: 'Could not save your details. Please try again.' });
+      }
+      return reply.send({ status: 'success', onboarding_completed: true, profile: data });
+    }
 
-    return reply.send({
-      status: 'success',
-      onboarding_completed: true,
-      profile: updatedProfile,
-      welcome_bonus_paise: 50000,
-    });
+    const updatedProfile = app.store.upsertProfile(user.id, { ...fields, phone: user.phone ?? null });
+    return reply.send({ status: 'success', onboarding_completed: true, profile: updatedProfile });
   });
 };

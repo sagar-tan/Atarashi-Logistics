@@ -34,20 +34,6 @@ export interface PricingQuoteResult {
 /** The POST /v1/bookings body: exactly the domain createBookingSchema input. */
 export type CreateBookingParams = CreateBookingInput;
 
-export interface BookingResponse {
-  id: string;
-  customer_id: string;
-  driver_id: string | null;
-  status: BookingStatus;
-  vehicle_type: VehicleType;
-  pickup_address: string;
-  dropoff_address: string;
-  pickup_otp: string;
-  delivery_pin: string;
-  fare_paise: number;
-  created_at: string;
-}
-
 /** A booking as GET /v1/bookings and GET /v1/bookings/:id return it to its customer. */
 export interface CustomerBooking {
   id: string;
@@ -65,11 +51,26 @@ export interface CustomerBooking {
   distance_km: number;
   duration_mins: number;
   fare_paise: number;
+  /** The code the customer gives the driver at pickup. */
   pickup_otp?: string;
+  /** Issued when the driver reaches the drop-off; the recipient tells the driver this code. */
+  delivery_otp: { code: string; expires_at: string } | null;
   driver_id: string | null;
+  /** Who is coming, while the booking is assigned, picked up or in transit. */
+  driver: BookingDriver | null;
   created_at: string;
   updated_at: string;
+  accepted_at?: string;
   completed_at?: string;
+  cancelled_at?: string;
+}
+
+export interface BookingDriver {
+  name: string | null;
+  phone: string | null;
+  vehicle_type: VehicleType | null;
+  vehicle_registration_number: string | null;
+  location: (Coordinates & { heading: number; updated_at: string }) | null;
 }
 
 export interface BookingHistoryPage {
@@ -186,115 +187,40 @@ async function authHeaders(): Promise<Record<string, string>> {
 
 export const api = {
   /** Server-side wallet balance and recent ledger entries. Throws on any failure (caller shows retry). */
-  async getWallet(): Promise<WalletSummary> {
-    const response = await fetch(`${BASE_URL}/v1/wallet`, { headers: await authHeaders() });
-    if (!response.ok) throw new Error(`Wallet request failed with HTTP ${response.status}`);
-    return await response.json();
-  },
+  getWallet: () => requestJson<WalletSummary>('/v1/wallet'),
 
-  async getPricingQuote(
-    pickup: Coordinates,
-    dropoff: Coordinates,
-    vehicle_type: VehicleType
-  ): Promise<PricingQuoteResult> {
-    try {
-      const response = await fetch(`${BASE_URL}/v1/pricing/quote`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pickup, dropoff, vehicle_type }),
-      });
+  /** The server's fare for one vehicle. Throws on failure: a fare is never made up on the phone. */
+  getPricingQuote: (pickup: Coordinates, dropoff: Coordinates, vehicle_type: VehicleType) =>
+    requestJson<PricingQuoteResult>('/v1/pricing/quote', {
+      method: 'POST',
+      body: JSON.stringify({ pickup, dropoff, vehicle_type }),
+    }),
 
-      if (!response.ok) {
-        throw new Error(`Quote failed with HTTP ${response.status}`);
-      }
+  /** Places the booking. Throws ApiError with the server's message on any failure. */
+  createBooking: (params: CreateBookingParams) =>
+    requestJson<CustomerBooking>('/v1/bookings', { method: 'POST', body: JSON.stringify(params) }),
 
-      return await response.json();
-    } catch (err) {
-      console.warn('[API] Quote error, using local calculation fallback:', err);
-      // Fallback calculation using Haversine formula
-      const R = 6371;
-      const dLat = ((dropoff.latitude - pickup.latitude) * Math.PI) / 180;
-      const dLon = ((dropoff.longitude - pickup.longitude) * Math.PI) / 180;
-      const a =
-        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-        Math.cos((pickup.latitude * Math.PI) / 180) *
-          Math.cos((dropoff.latitude * Math.PI) / 180) *
-          Math.sin(dLon / 2) *
-          Math.sin(dLon / 2);
-      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-      const distance_km = Math.max(1, Math.round(R * c * 100) / 100);
-      const duration_mins = Math.max(5, Math.round(distance_km * 2.5));
-
-      const rates: Record<VehicleType, { base: number; perKm: number }> = {
-        bike: { base: 3500, perKm: 1200 },
-        auto: { base: 5000, perKm: 1800 },
-        car: { base: 8000, perKm: 2500 },
-        pickup: { base: 15000, perKm: 3500 },
-      };
-      const r = rates[vehicle_type] ?? rates.bike;
-      const fare_paise = r.base + Math.round(distance_km * r.perKm);
-
-      return { distance_km, duration_mins, fare_paise, vehicle_type };
-    }
-  },
-
-  async createBooking(params: CreateBookingParams): Promise<BookingResponse> {
-    try {
-      const response = await fetch(`${BASE_URL}/v1/bookings`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
-        body: JSON.stringify(params),
-      });
-
-      if (!response.ok) {
-        throw new Error(`Booking creation failed with HTTP ${response.status}`);
-      }
-
-      return await response.json();
-    } catch (err) {
-      console.warn('[API] Booking creation error, falling back to client simulation:', err);
-      return {
-        id: `AT-${Math.floor(10000 + Math.random() * 90000)}`,
-        customer_id: '',
-        driver_id: null,
-        status: 'pending',
-        vehicle_type: params.vehicle_type,
-        pickup_address: params.pickup.address,
-        dropoff_address: params.dropoff.address,
-        pickup_otp: String(Math.floor(1000 + Math.random() * 9000)),
-        delivery_pin: String(Math.floor(1000 + Math.random() * 9000)),
-        fare_paise: 0,
-        created_at: new Date().toISOString(),
-      };
-    }
-  },
+  /** Cancels before pickup. */
+  cancelBooking: (id: string, reason?: string) =>
+    requestJson<CustomerBooking>(`/v1/bookings/${encodeURIComponent(id)}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify(reason ? { reason } : {}),
+    }),
 
   /** The signed-in customer's bookings for one history tab. Throws on failure (caller shows retry). */
-  async listMyBookings(tab: BookingHistoryTab, before?: string): Promise<BookingHistoryPage> {
+  listMyBookings: (tab: BookingHistoryTab, before?: string) => {
     const qs = new URLSearchParams({ tab, limit: '20' });
     if (before) qs.set('before', before);
-    const response = await fetch(`${BASE_URL}/v1/bookings?${qs.toString()}`, { headers: await authHeaders() });
-    if (!response.ok) throw new Error(`Order history request failed with HTTP ${response.status}`);
-    return await response.json();
+    return requestJson<BookingHistoryPage>(`/v1/bookings?${qs.toString()}`);
   },
 
-  /** One of the customer's bookings; null when it does not exist or is not theirs. Throws on network failure. */
+  /** One of the customer's bookings; null when it does not exist or is not theirs. Throws on other failures. */
   async getMyBooking(id: string): Promise<CustomerBooking | null> {
-    const response = await fetch(`${BASE_URL}/v1/bookings/${encodeURIComponent(id)}`, {
-      headers: await authHeaders(),
-    });
-    if (response.status === 404) return null;
-    if (!response.ok) throw new Error(`Booking request failed with HTTP ${response.status}`);
-    return await response.json();
-  },
-
-  async getBooking(id: string): Promise<BookingResponse | null> {
     try {
-      const response = await fetch(`${BASE_URL}/v1/bookings/${id}`, { headers: await authHeaders() });
-      if (!response.ok) return null;
-      return await response.json();
-    } catch {
-      return null;
+      return await requestJson<CustomerBooking>(`/v1/bookings/${encodeURIComponent(id)}`);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return null;
+      throw err;
     }
   },
 };
