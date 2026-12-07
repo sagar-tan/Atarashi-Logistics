@@ -12,7 +12,7 @@ Atarashi Logistics is an India-first parcel delivery platform, modeled on a ride
 | --- | --- | --- |
 | `apps/customer` | Expo / React Native customer app (Expo SDK 58, Expo Router) | Home screen UI only, static |
 | `apps/driver` | Expo / React Native driver app (Expo SDK 58, Expo Router) | Home screen UI only, online/offline toggle is local state |
-| `apps/admin` | React 19 + Vite operations console | Static dashboard mockup with zero-value stats |
+| `apps/web` | Next.js 15 website + operations console at `/admin` | Public pages and live admin, deployed on Vercel |
 | `apps/api` | Fastify 5 TypeScript API, Docker image deployed to Render | `/health` and `/v1` only |
 | `packages/domain` | Shared zod schemas and types (`@atarashi/domain`) | Enums, coordinates, health schema |
 | `supabase/` | Supabase config and SQL migrations | One migration: initial schema |
@@ -25,16 +25,16 @@ npm workspaces at the root (`apps/*`, `packages/*`). Node 22.11+ is required (`e
 npm install                 # from repo root
 npm run dev:customer        # Expo dev server for the customer app
 npm run dev:driver          # Expo dev server for the driver app
-npm run dev:admin           # Vite dev server for the admin panel
+npm run dev:web             # Next.js dev server (website + /admin), port 3000
 npm run dev:api             # tsx watch on apps/api/src/server.ts
-npm run build:admin
+npm run build:web
 npm run build:api
-npm run typecheck           # typecheck every workspace (admin, api, customer, driver)
+npm run typecheck           # typecheck every workspace (web, api, customer, driver)
 npm test                    # run automated unit & API test suites (domain, api)
 npm run lint                # oxlint across apps and packages
 ```
 
-Per-app lint: `npx expo lint` (mobile), `npm run lint -w @atarashi/admin` (oxlint).
+Per-app lint: `npx expo lint` (mobile), `npx oxlint apps/web` (web).
 For Expo packages, always use `npx expo install <pkg>` so versions match SDK 58. Do not use `npm install <pkg>` for native Expo deps.
 
 ## Current implementation
@@ -62,9 +62,11 @@ For Expo packages, always use `npx expo install <pkg>` so versions match SDK 58.
 - Native features such as maps and background location need a development build, not Expo Go.
 - Both apps have a shared `src/components` and `src/hooks` set copied from the Expo template, including a web variant of several files.
 
-**Admin (`apps/admin`)**
-- Single `App.tsx` with a static layout: sidebar, stat cards, activity and dispatch panels, and empty bookings table. All values are hard-coded zeros or placeholders.
-- `src/lib/supabase.ts` creates a client only when `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` are set, otherwise exports `null`.
+**Website and admin (`apps/web`)**
+- One Next.js 15 App Router app, following the Atarashi-Website pattern. Public pages live in `app/(site)` (home, house shifting, drive with us, contact, privacy policy, account deletion) and use the Atarashi Group brand.
+- The operations console is under `/admin`. `middleware.ts` sends signed-out users to `/admin/login`, and `app/admin/(console)/layout.tsx` checks the `admin` role in `user_roles` on the server. `/admin` is `noindex` and disallowed in `robots.txt`.
+- Sessions use `@supabase/ssr` cookies. Env: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `NEXT_PUBLIC_API_BASE_URL` (see `.env.example`). Admin data comes from `apps/api` with the user's access token.
+- `react`/`react-dom` are pinned to the same exact version as the root install; a second copy breaks `next build` (`useContext` of null).
 
 **Shared domain (`packages/domain`)**
 - Zod enums for vehicle type, booking status, and parcel size, plus `coordinatesSchema` and `healthResponseSchema`.
@@ -94,7 +96,7 @@ For Expo packages, always use `npx expo install <pkg>` so versions match SDK 58.
 - Bookings, booking events, pickup/delivery codes (`booking_handover_codes`, service role only) and driver status/location live in Supabase via `apps/api/src/store/bookings.ts`. The state machine is `apps/api/src/lib/booking-lifecycle.ts`. Memory repos are for tests only; the API refuses to start in production without Supabase.
 - `apps/api/scripts/smoke-supabase-bookings.ts` runs one full booking lifecycle against the real database and cleans up.
 - Customer app: honest booking flow (server fares, cash only), `orders/[id]` is the live tracker (polls every 5 s). Driver app: real GPS (foreground only), real jobs, pickup/delivery OTP. Admin: overview, bookings, driver verification, Packers & Movers.
-- Admin console is deployed on Vercel: https://atarashi-logistics-admin.vercel.app (project `atarashi-logistics-admin`, root `apps/admin`). Its origin must be in `ADMIN_ALLOWED_ORIGINS` on Render. Admin sign-in is email + password; the `admin` role is granted in `user_roles` by SQL only.
+- Website and admin are deployed on Vercel: https://atarashi-logistics.vercel.app (project `atarashi-logistics`, deployed from `apps/web`, framework set in `apps/web/vercel.json`). Admin is at `/admin`. Its origin must be in `ADMIN_ALLOWED_ORIGINS` on Render. The old `atarashi-logistics-admin` Vercel project is retired. Admin sign-in is email + password; the `admin` role is granted in `user_roles` by SQL only.
 - Rule: never add sample data, simulated progress or client-side fallbacks for server data. If the server can't answer, show the error.
 
 ## Decisions
@@ -104,6 +106,5 @@ For Expo packages, always use `npx expo install <pkg>` so versions match SDK 58.
 ## Known gaps and open questions
 
 - The README mentions Cloud Run as a future target, but only Render is configured.
-- `apps/admin` pins `typescript` `~7.0.2` while the mobile apps and root typecheck use `~6.0.3`. Confirm this is intended.
 - `apps/customer` and `apps/driver` each have an `.claude/settings.json` that enables the `expo` plugin. Keep these in sync.
 - The root is not a git repository yet.
