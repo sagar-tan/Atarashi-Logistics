@@ -95,3 +95,8 @@ button:disabled{opacity:.6;cursor:default}
 .status-chip.booking-completed{background:#e8f3eb;color:#31835e}
 .status-chip.booking-cancelled,.status-chip.booking-timed_out{background:#fbeeee;color:#a33b2f}
 .stat-card a{color:inherit}
+
+/* Driver payouts */
+.payout-stats{grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:14px}
+.waiting.owed-by-driver{color:#a33b2f}
+.review-actions input{height:36px;border:1px solid #e5ebe5;border-radius:8px;padding:0 10px;font:400 12px var(--font-body)}

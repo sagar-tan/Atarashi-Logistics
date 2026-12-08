@@ -47,6 +47,14 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** All parcel bookings from the database, newest first, with cancel for anything not finished. */
+const PAYMENT_STATUS_TEXT: Record<AdminBooking['payment_status'], string> = {
+  pending: 'not paid',
+  authorized: 'authorized',
+  paid: 'paid',
+  failed: 'failed',
+  refunded: 'refunded',
+};
+
 export function Bookings() {
   const [tab, setTab] = useState<Filter>('active');
   const [rows, setRows] = useState<AdminBooking[]>([]);
@@ -101,6 +109,7 @@ export function Bookings() {
       const updated = await adminApi.cancelBooking(selected.id, reason.trim());
       setSelected(updated);
       setReason('');
+      if (updated.refund.failed) setActionError('Cancelled, but the refund could not be started. Use Retry refund.');
       load();
     } catch (e) {
       setActionError(e instanceof Error ? e.message : 'Could not cancel.');
@@ -109,7 +118,26 @@ export function Bookings() {
     }
   };
 
+  const retryRefund = async () => {
+    if (!selected) return;
+    setActing(true);
+    setActionError(null);
+    try {
+      const updated = await adminApi.retryRefund(selected.id);
+      setSelected(updated);
+      if (updated.refund.failed) setActionError('The refund failed again. Check the Razorpay dashboard.');
+      load();
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : 'Could not retry the refund.');
+    } finally {
+      setActing(false);
+    }
+  };
+
   const cancellable = selected && ['pending', 'assigned', 'picked_up', 'in_transit'].includes(selected.status);
+  // Cancelled but still marked paid: the automatic refund did not go through.
+  const refundOutstanding =
+    selected && ['cancelled', 'timed_out'].includes(selected.status) && selected.payment_method !== 'cash' && selected.payment_status === 'paid';
 
   return (
     <div className="page-content">
@@ -215,7 +243,16 @@ export function Bookings() {
                   {VEHICLE_TEXT[selected.vehicle_type]} · {selected.distance_km.toFixed(1)} km
                 </Fact>
                 <Fact label="Fare">
-                  {rupees(selected.fare_paise)} · {selected.payment_method}
+                  {rupees(selected.fare_paise)} · {selected.payment_method} · {PAYMENT_STATUS_TEXT[selected.payment_status]}
+                  {selected.commission_paise != null ? (
+                    <>
+                      <br />
+                      <small>
+                        Commission {rupees(selected.commission_paise)} ({(selected.commission_bps ?? 0) / 100}%) · driver{' '}
+                        {rupees(selected.fare_paise - selected.commission_paise)}
+                      </small>
+                    </>
+                  ) : null}
                 </Fact>
                 <Fact label="Driver">
                   {selected.driver
@@ -227,6 +264,17 @@ export function Bookings() {
                 <Fact label="Delivered">{formatDate(selected.completed_at)}</Fact>
                 <Fact label="Cancelled">{formatDate(selected.cancelled_at)}</Fact>
               </dl>
+              {refundOutstanding && (
+                <div className="review-actions">
+                  <p className="hint">This booking was cancelled after payment, but the refund has not gone through.</p>
+                  {actionError && <div className="form-error">{actionError}</div>}
+                  <div className="review-buttons">
+                    <button className="primary-button" onClick={retryRefund} disabled={acting}>
+                      {acting ? 'Refunding…' : 'Retry refund'}
+                    </button>
+                  </div>
+                </div>
+              )}
               {cancellable && (
                 <div className="review-actions">
                   <textarea
