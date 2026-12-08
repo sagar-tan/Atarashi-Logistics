@@ -149,6 +149,7 @@ export async function driverRoutes(app: FastifyInstance) {
     const result = await driverTransition(app.bookings, request.params.id, status, code, request.user!.id, {
       otp: app.config.deliveryOtp,
       now: app.now(),
+      commission: app.commission,
     });
     if (!result.success) {
       return reply.status(result.statusCode).send({

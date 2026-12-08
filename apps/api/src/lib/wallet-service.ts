@@ -6,8 +6,8 @@
  * Architecture Context: when a Supabase service client is configured it is the source of truth
  *   (tables wallet_orders + wallet_ledger), so a Render restart cannot lose a paid order. Without
  *   Supabase (local dev / unit tests) the in-process MemoryStore is used with identical behaviour.
- * Key Exports: createRazorpayOrder, saveOrder, loadOrder, settleOrder, getWallet.
- * Upstream: routes/wallet.ts, routes/wallet-webhook.ts. Downstream: Razorpay REST API, Supabase.
+ * Key Exports: saveOrder, loadOrder, settleOrder, getWallet.
+ * Upstream: routes/wallet.ts, routes/wallet-webhook.ts. Downstream: Supabase (Razorpay calls live in lib/razorpay.ts).
  *
  * Money rules: amounts are integer paise; the credited amount is always the stored ORDER amount,
  * never a client value; the ledger idempotency key `razorpay_<payment_id>` makes every credit
@@ -32,44 +32,7 @@ export interface WalletContext {
   supabase: SupabaseClient | null;
 }
 
-export class PaymentProviderError extends Error {}
-
-const RAZORPAY_ORDERS_URL = 'https://api.razorpay.com/v1/orders';
-
-/** Creates the order at Razorpay. The returned id is the one checkout and signatures refer to. */
-export async function createRazorpayOrder(
-  amountPaise: number,
-  userId: string
-): Promise<{ id: string }> {
-  const keyId = process.env.RAZORPAY_KEY_ID;
-  const keySecret = process.env.RAZORPAY_KEY_SECRET;
-  if (!keyId || !keySecret) throw new PaymentProviderError('Payments are not configured');
-
-  let res: Response;
-  try {
-    res = await fetch(RAZORPAY_ORDERS_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString('base64')}`,
-      },
-      body: JSON.stringify({
-        amount: amountPaise,
-        currency: 'INR',
-        // Razorpay limits receipt to 40 chars
-        receipt: `w_${Date.now().toString(36)}_${userId.slice(0, 8)}`,
-        notes: { user_id: userId, purpose: 'wallet_topup' },
-      }),
-      signal: AbortSignal.timeout(10_000),
-    });
-  } catch {
-    throw new PaymentProviderError('Could not reach the payment provider');
-  }
-
-  const body = (await res.json().catch(() => null)) as { id?: string } | null;
-  if (!res.ok || !body?.id) throw new PaymentProviderError('Payment provider rejected the order');
-  return { id: body.id };
-}
+export { PaymentProviderError } from './razorpay.js';
 
 export async function saveOrder(ctx: WalletContext, order: WalletOrder): Promise<void> {
   if (ctx.supabase) {

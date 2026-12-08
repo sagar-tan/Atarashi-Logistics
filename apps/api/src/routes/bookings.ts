@@ -1,10 +1,11 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { BOOKING_STATUSES_BY_TAB, bookingHistoryQuerySchema, createBookingSchema } from '@atarashi/domain';
 import { calculateHaversineDistanceKm, estimateDurationMins } from '../lib/geo.js';
 import { calculateFarePaise } from '../lib/pricing.js';
 import { createBooking, customerCancel } from '../lib/booking-lifecycle.js';
 import { ACTIVE_DRIVER_STATUSES, withoutHandoverCodes, type BookingRecord } from '../store/bookings.js';
+import { paymentDeps, refundCancelledBooking } from '../lib/booking-payments.js';
 
 interface BookingParams {
   id: string;
@@ -41,6 +42,15 @@ export async function customerView(app: FastifyInstance, b: BookingRecord) {
   return view;
 }
 
+function insufficientWallet(reply: FastifyReply, balance: number, required: number) {
+  return reply.status(402).send({
+    error: 'InsufficientWalletBalance',
+    message: 'Your wallet balance does not cover this fare. Add money or choose another payment method.',
+    balance_paise: balance,
+    required_paise: required,
+  });
+}
+
 async function driverPhone(app: FastifyInstance, driverId: string): Promise<string | null> {
   if (!app.supabase) return null;
   const { data } = await app.supabase.from('profiles').select('phone').eq('id', driverId).maybeSingle();
@@ -68,8 +78,39 @@ export async function bookingRoutes(app: FastifyInstance) {
       duration_mins: estimateDurationMins(distance_km),
       fare_paise: calculateFarePaise(input.vehicle_type, distance_km),
     };
+    const customerId = request.user!.id;
+    if (input.payment_method === 'online' && !app.payments.keyId()) {
+      return reply.status(503).send({ error: 'PaymentsUnavailable', message: 'Online payment is not available right now. Choose cash or wallet.' });
+    }
+    if (input.payment_method === 'wallet') {
+      // Quick check before saving anything; the debit below re-checks under a lock.
+      const balance = await app.bookingPayments.walletBalance(customerId);
+      if (balance < quote.fare_paise) return insufficientWallet(reply, balance, quote.fare_paise);
+    }
     // customer_id is always the verified caller, never a client-supplied value.
-    const booking = await createBooking(app.bookings, request.user!.id, input, quote, app.now());
+    // Online and wallet bookings are saved unpaid and stay invisible to drivers until paid.
+    let booking = await createBooking(app.bookings, customerId, input, quote, app.now());
+    if (input.payment_method === 'wallet') {
+      const nowIso = new Date(app.now()).toISOString();
+      const paid = await app.bookingPayments.payFromWallet(booking.id, customerId, nowIso);
+      if (paid.result !== 'ok') {
+        await app.bookings.update(booking.id, { status: 'pending' }, { status: 'cancelled', cancelled_at: nowIso }, nowIso, {
+          actor_id: null,
+          event_type: 'wallet_payment_failed',
+          from_status: 'pending',
+          to_status: 'cancelled',
+          details: { result: paid.result },
+        });
+        if (paid.result === 'insufficient_funds') return insufficientWallet(reply, paid.balance_paise, paid.required_paise);
+        return reply.status(409).send({ error: 'Could not take the wallet payment. Nothing was charged.' });
+      }
+      await app.bookings.recordEvent(booking.id, {
+        actor_id: customerId,
+        event_type: 'payment_confirmed',
+        details: { method: 'wallet', amount_paise: paid.paid_paise },
+      });
+      booking = (await app.bookings.get(booking.id)) ?? booking;
+    }
     return reply.status(201).send(await customerView(app, booking));
   });
 
@@ -103,6 +144,9 @@ export async function bookingRoutes(app: FastifyInstance) {
     if (!parsed.success) return reply.status(400).send({ error: 'Invalid cancel request', details: parsed.error.issues });
     const result = await customerCancel(app.bookings, request.params.id, request.user!.id, app.now(), parsed.data.reason);
     if (!result.success) return reply.status(result.statusCode).send({ error: result.error, code: result.code });
-    return reply.send(await customerView(app, result.booking!));
+    // Cancelled before pickup: whatever was paid goes back (card/UPI via Razorpay, wallet to the wallet).
+    const refund = await refundCancelledBooking(paymentDeps(app, request.log), result.booking!, 'Cancelled by customer');
+    const booking = (await app.bookings.get(result.booking!.id)) ?? result.booking!;
+    return reply.send({ ...(await customerView(app, booking)), refund });
   });
 }

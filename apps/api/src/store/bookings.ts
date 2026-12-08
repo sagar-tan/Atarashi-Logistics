@@ -27,6 +27,9 @@ import {
 } from '@atarashi/domain';
 import type { DeliveryOtpState } from '../lib/delivery-otp.js';
 
+/** Mirrors public.payment_status. Cash bookings stay 'pending' until the driver completes the trip. */
+export type PaymentStatus = 'pending' | 'authorized' | 'paid' | 'failed' | 'refunded';
+
 /** The booking as the API returns it to its customer (drivers get it via `withoutHandoverCodes`). */
 export interface BookingRecord extends Omit<CreateBookingInput, 'prohibited_items_accepted' | 'prohibited_items_policy_version'> {
   id: string;
@@ -40,12 +43,23 @@ export interface BookingRecord extends Omit<CreateBookingInput, 'prohibited_item
   /** Issued at the drop-off (not at booking time); null until then. */
   delivery_otp: DeliveryOtpState | null;
   status: BookingStatus;
+  /** Online and wallet bookings reach drivers only once this is 'paid'. */
+  payment_status: PaymentStatus;
+  payment_confirmed_at?: string;
+  /** Platform commission rate and amount, snapshotted when the booking completes. */
+  commission_bps?: number;
+  commission_paise?: number;
   driver_id: string | null;
   created_at: string;
   updated_at: string;
   accepted_at?: string;
   completed_at?: string;
   cancelled_at?: string;
+}
+
+/** Drivers may see and accept the booking: cash, or online/wallet already paid. */
+export function isDispatchable(b: Pick<BookingRecord, 'payment_method' | 'payment_status'>): boolean {
+  return b.payment_method === 'cash' || b.payment_status === 'paid';
 }
 
 /** The driver already holds an active job (one active job per driver, enforced in the DB too). */
@@ -82,6 +96,10 @@ export interface BookingPatch {
   accepted_at?: string;
   completed_at?: string;
   cancelled_at?: string;
+  payment_status?: PaymentStatus;
+  payment_confirmed_at?: string;
+  commission_bps?: number;
+  commission_paise?: number;
 }
 
 /** The booking must still be in this state for the change to apply. */
@@ -89,6 +107,8 @@ export interface BookingExpectation {
   status: BookingStatus | readonly BookingStatus[];
   /** When set, the booking must belong to this driver. */
   driver_id?: string;
+  /** When set, the booking's payment status must be this. */
+  payment_status?: PaymentStatus;
 }
 
 export interface NewEvent {
@@ -103,7 +123,7 @@ export interface BookingRepo {
   /** Saves a new booking with its handover codes and opening events. */
   insert(booking: BookingRecord, events: NewEvent[]): Promise<BookingRecord>;
   get(id: string): Promise<BookingRecord | null>;
-  /** Pending bookings for one vehicle type, oldest first. */
+  /** Pending bookings for one vehicle type that drivers may take (see isDispatchable), oldest first. */
   listPending(vehicleType: VehicleType, limit?: number): Promise<BookingRecord[]>;
   /** The customer's own bookings with one of the statuses, newest first. */
   listForCustomer(
@@ -166,6 +186,7 @@ export function newBookingRecord(
     pickup_otp: pickupOtp,
     delivery_otp: null,
     status: 'pending',
+    payment_status: 'pending',
     driver_id: null,
     created_at: nowIso,
     updated_at: nowIso,
@@ -202,7 +223,7 @@ export class MemoryBookingRepo implements BookingRepo {
 
   async listPending(vehicleType: VehicleType, limit = 200) {
     return [...this.bookings.values()]
-      .filter((b) => b.status === 'pending' && b.vehicle_type === vehicleType)
+      .filter((b) => b.status === 'pending' && b.vehicle_type === vehicleType && isDispatchable(b))
       .sort((a, b) => a.created_at.localeCompare(b.created_at))
       .slice(0, limit)
       .map((b) => structuredClone(b));
@@ -235,6 +256,7 @@ export class MemoryBookingRepo implements BookingRepo {
     if (!booking) return null;
     if (!statusList(expect.status).includes(booking.status)) return null;
     if (expect.driver_id !== undefined && booking.driver_id !== expect.driver_id) return null;
+    if (expect.payment_status !== undefined && booking.payment_status !== expect.payment_status) return null;
     // Mirrors bookings_one_active_job_per_driver in the DB.
     if (patch.driver_id && patch.status && ACTIVE_DRIVER_STATUSES.includes(patch.status)) {
       for (const other of this.bookings.values()) {
@@ -335,6 +357,10 @@ export interface BookingRow {
   final_fare_paise: number | null;
   status: BookingStatus;
   payment_method: BookingRecord['payment_method'];
+  payment_status: PaymentStatus;
+  payment_confirmed_at: string | null;
+  commission_bps: number | null;
+  commission_paise: number | null;
   created_at: string;
   updated_at: string;
   accepted_at: string | null;
@@ -391,6 +417,10 @@ export function bookingToRow(b: BookingRecord): BookingRow {
     final_fare_paise: b.status === 'completed' ? b.fare_paise : null,
     status: b.status,
     payment_method: b.payment_method,
+    payment_status: b.payment_status,
+    payment_confirmed_at: b.payment_confirmed_at ?? null,
+    commission_bps: b.commission_bps ?? null,
+    commission_paise: b.commission_paise ?? null,
     created_at: b.created_at,
     updated_at: b.updated_at,
     accepted_at: b.accepted_at ?? null,
@@ -440,9 +470,13 @@ export function rowToBooking(row: BookingRow, codes: HandoverCodesRow | null): B
     pickup_otp: codes?.pickup_otp ?? '',
     delivery_otp: codes?.delivery_otp ?? null,
     status: row.status,
+    payment_status: row.payment_status,
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
+  if (row.payment_confirmed_at) record.payment_confirmed_at = row.payment_confirmed_at;
+  if (row.commission_bps != null) record.commission_bps = row.commission_bps;
+  if (row.commission_paise != null) record.commission_paise = row.commission_paise;
   if (row.driver_notes) record.driver_notes = row.driver_notes;
   if (item) record.item = item;
   if (row.accepted_at) record.accepted_at = row.accepted_at;
@@ -458,6 +492,7 @@ const BOOKING_COLUMNS = [
   'dropoff_address', 'dropoff_lat', 'dropoff_lng', 'dropoff_unit', 'dropoff_contact_name', 'dropoff_contact_phone',
   'driver_notes', 'goods_type', 'goods_value_band', 'weight_band', 'handle_upright', 'handle_fragile', 'has_item_details',
   'distance_meters', 'duration_mins', 'estimated_fare_paise', 'final_fare_paise', 'status', 'payment_method',
+  'payment_status', 'payment_confirmed_at', 'commission_bps', 'commission_paise',
   'created_at', 'updated_at', 'accepted_at', 'completed_at', 'cancelled_at',
 ].join(',');
 
@@ -523,6 +558,8 @@ export class SupabaseBookingRepo implements BookingRepo {
       .select(BOOKING_COLUMNS)
       .eq('status', 'pending')
       .eq('vehicle_type', vehicleType)
+      // Unpaid online/wallet bookings are invisible to drivers.
+      .or('payment_method.eq.cash,payment_status.eq.paid')
       .order('created_at', { ascending: true })
       .limit(limit);
     if (error) throw new Error(`pending bookings read failed: ${error.message}`);
@@ -578,6 +615,7 @@ export class SupabaseBookingRepo implements BookingRepo {
     }
     let q = this.db.from('bookings').update(set).eq('id', id).in('status', statusList(expect.status) as BookingStatus[]);
     if (expect.driver_id !== undefined) q = q.eq('driver_id', expect.driver_id);
+    if (expect.payment_status !== undefined) q = q.eq('payment_status', expect.payment_status);
     const { data, error } = await q.select('id');
     if (error) {
       if (error.code === '23505' && /one_active_job/.test(error.message)) throw new DriverBusyError();

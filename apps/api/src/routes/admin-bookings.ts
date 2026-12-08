@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { bookingStatusSchema, type BookingStatus } from '@atarashi/domain';
 import { adminCancel, istMidnight } from '../lib/booking-lifecycle.js';
 import { withoutHandoverCodes, type BookingRecord } from '../store/bookings.js';
+import { paymentDeps, refundCancelledBooking } from '../lib/booking-payments.js';
 
 interface BookingParams {
   id: string;
@@ -88,7 +89,30 @@ export async function adminBookingRoutes(app: FastifyInstance) {
     const result = await adminCancel(app.bookings, request.params.id, request.user!.id, app.now(), parsed.data.reason);
     if (!result.success) return reply.status(result.statusCode).send({ error: result.error, code: result.code });
     request.log.info({ bookingId: request.params.id, adminId: request.user!.id }, 'Booking cancelled by admin');
-    return reply.send((await adminView([result.booking!]))[0]);
+    // Refund whatever was paid. Card/UPI refunds go back through Razorpay; wallet payments to the wallet.
+    const refund = await refundCancelledBooking(paymentDeps(app, request.log), result.booking!, `Cancelled by Atarashi: ${parsed.data.reason}`);
+    const booking = (await app.bookings.get(result.booking!.id)) ?? result.booking!;
+    return reply.send({ ...(await adminView([booking]))[0], refund });
+  });
+
+  // GET /v1/admin/bookings/:id/payments — Razorpay orders and refunds for one booking.
+  app.get<{ Params: BookingParams }>('/v1/admin/bookings/:id/payments', adminOnly, async (request, reply) => {
+    const booking = await app.bookings.get(request.params.id);
+    if (!booking) return reply.status(404).send({ error: 'Booking not found' });
+    return reply.send({ items: await app.bookingPayments.listForBooking(booking.id) });
+  });
+
+  // POST /v1/admin/bookings/:id/refund — retry a refund that Razorpay rejected or could not be reached for.
+  app.post<{ Params: BookingParams }>('/v1/admin/bookings/:id/refund', adminOnly, async (request, reply) => {
+    const booking = await app.bookings.get(request.params.id);
+    if (!booking) return reply.status(404).send({ error: 'Booking not found' });
+    if (booking.status !== 'cancelled' && booking.status !== 'timed_out') {
+      return reply.status(409).send({ error: 'Only a cancelled booking can be refunded.' });
+    }
+    const refund = await refundCancelledBooking(paymentDeps(app, request.log), booking, 'Refund retried by Atarashi');
+    request.log.info({ bookingId: booking.id, adminId: request.user!.id, refund }, 'Refund retried by admin');
+    const updated = (await app.bookings.get(booking.id)) ?? booking;
+    return reply.send({ ...(await adminView([updated]))[0], refund });
   });
 }
 
