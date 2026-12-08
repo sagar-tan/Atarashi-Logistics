@@ -51,7 +51,7 @@ import {
   startBackgroundLocation,
   stopBackgroundLocation,
 } from '@/lib/background-location';
-import { onPushReceived, registerForPush } from '@/lib/push';
+import { onPushReceived } from '@/lib/push';
 import { useDriverAuth } from '@/context/DriverAuthContext';
 import {
   ApiError,
@@ -158,7 +158,6 @@ export default function DriverHomeScreen() {
   useEffect(() => {
     loadActive();
     loadEarnings();
-    registerForPush();
     // The service survives an app restart: the driver is still online.
     isBackgroundLocationRunning().then((running) => {
       setBackground(running);

@@ -8,7 +8,7 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import { driverApi, type DriverVerification } from '@/lib/api';
 import { supabase } from '@/lib/supabase';
 import { stopBackgroundLocation } from '@/lib/background-location';
-import { unregisterPush } from '@/lib/push';
+import { registerForPush, unregisterPush } from '@/lib/push';
 
 interface DriverAuthValue {
   session: Session | null;
@@ -62,6 +62,12 @@ export function DriverAuthProvider({ children }: { children: React.ReactNode }) 
       data.subscription.unsubscribe();
     };
   }, [loadVerification]);
+
+  // Booking pushes once signed in and registered as a driver (register() grants the role the API checks).
+  const pushUserId = verification ? session?.user.id : undefined;
+  useEffect(() => {
+    if (pushUserId) registerForPush();
+  }, [pushUserId]);
 
   const refresh = useCallback(async () => {
     const { data } = await supabase.auth.getSession();
