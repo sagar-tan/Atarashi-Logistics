@@ -6,6 +6,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { bookingStatusSchema, type BookingStatus } from '@atarashi/domain';
 import { adminCancel, istMidnight } from '../lib/booking-lifecycle.js';
+import { notifyCustomer, notifyDriverCancelled } from '../lib/booking-notifications.js';
 import { withoutHandoverCodes, type BookingRecord } from '../store/bookings.js';
 
 interface BookingParams {
@@ -88,6 +89,8 @@ export async function adminBookingRoutes(app: FastifyInstance) {
     const result = await adminCancel(app.bookings, request.params.id, request.user!.id, app.now(), parsed.data.reason);
     if (!result.success) return reply.status(result.statusCode).send({ error: result.error, code: result.code });
     request.log.info({ bookingId: request.params.id, adminId: request.user!.id }, 'Booking cancelled by admin');
+    notifyCustomer(app, result.booking!, 'cancelled_by_admin');
+    notifyDriverCancelled(app, result.booking!, result.booking!.driver_id, 'admin');
     return reply.send((await adminView([result.booking!]))[0]);
   });
 }

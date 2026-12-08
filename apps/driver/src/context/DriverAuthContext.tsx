@@ -7,6 +7,8 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 
 import { driverApi, type DriverVerification } from '@/lib/api';
 import { supabase } from '@/lib/supabase';
+import { stopBackgroundLocation } from '@/lib/background-location';
+import { unregisterPush } from '@/lib/push';
 
 interface DriverAuthValue {
   session: Session | null;
@@ -51,6 +53,8 @@ export function DriverAuthProvider({ children }: { children: React.ReactNode }) 
     });
     const { data } = supabase.auth.onAuthStateChange((event, s) => {
       setSession(s);
+      // However the session ended (button, expiry, revoked), stop sharing location.
+      if (event === 'SIGNED_OUT') stopBackgroundLocation();
       if (event === 'SIGNED_IN' || event === 'SIGNED_OUT') loadVerification(s);
     });
     return () => {
@@ -66,6 +70,9 @@ export function DriverAuthProvider({ children }: { children: React.ReactNode }) 
   }, [loadVerification]);
 
   const signOut = useCallback(async () => {
+    await stopBackgroundLocation();
+    // Before signOut: the server needs the session to know whose token this is.
+    await unregisterPush();
     await supabase.auth.signOut();
     setSession(null);
     setVerification(null);

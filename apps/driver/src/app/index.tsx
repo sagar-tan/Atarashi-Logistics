@@ -6,7 +6,9 @@
  *   a job someone else took returns an error, never a fake success.
  * - Pickup and delivery are confirmed with the codes the customer reads in their app. The driver never
  *   sees either code.
- * Location is foreground-only for now: the driver keeps the app open while online.
+ * Background location: on the first "Go online" the driver sees the in-app disclosure; if they agree and
+ * allow "all the time", a foreground service keeps reporting while the app is closed (lib/background-location).
+ * Otherwise tracking stays foreground-only. Tracking stops on going offline and on sign-out.
  */
 import * as Location from 'expo-location';
 import { Image } from 'expo-image';
@@ -41,6 +43,15 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Input } from '@/components/ui/input';
 import { NeomorphCard } from '@/components/ui/neomorph-card';
 import { PillButton } from '@/components/ui/pill-button';
+import { BackgroundLocationDisclosure } from '@/components/background-location-disclosure';
+import {
+  getDisclosureAnswer,
+  isBackgroundLocationRunning,
+  setDisclosureAnswer,
+  startBackgroundLocation,
+  stopBackgroundLocation,
+} from '@/lib/background-location';
+import { onPushReceived, registerForPush } from '@/lib/push';
 import { useDriverAuth } from '@/context/DriverAuthContext';
 import {
   ApiError,
@@ -115,6 +126,12 @@ export default function DriverHomeScreen() {
   const watcher = useRef<Location.LocationSubscription | null>(null);
   /** Online, or on a job: either way the server must keep getting the position. */
   const tracking = online || active !== null;
+  /** True while the background service reports the position; the foreground timer then stays quiet. */
+  const [background, setBackground] = useState(false);
+  const backgroundRef = useRef(false);
+  backgroundRef.current = background;
+  const [disclosureOpen, setDisclosureOpen] = useState(false);
+  const disclosureAnswer = useRef<((agreed: boolean) => void) | null>(null);
 
   // ------------------------------------------------------------------ loading
   const loadActive = useCallback(async () => {
@@ -141,7 +158,46 @@ export default function DriverHomeScreen() {
   useEffect(() => {
     loadActive();
     loadEarnings();
+    registerForPush();
+    // The service survives an app restart: the driver is still online.
+    isBackgroundLocationRunning().then((running) => {
+      setBackground(running);
+      if (running) setOnline(true);
+    });
   }, [loadActive, loadEarnings]);
+
+  // ------------------------------------------------------------------ background location
+  /** Shows the disclosure and resolves with the driver's choice. */
+  const askDisclosure = useCallback(
+    () =>
+      new Promise<boolean>((resolve) => {
+        disclosureAnswer.current = resolve;
+        setDisclosureOpen(true);
+      }),
+    []
+  );
+
+  const answerDisclosure = (agreed: boolean) => {
+    setDisclosureOpen(false);
+    setDisclosureAnswer(agreed ? 'accepted' : 'declined');
+    disclosureAnswer.current?.(agreed);
+    disclosureAnswer.current = null;
+  };
+
+  /** Starts the service when the driver agreed and allowed "all the time". Never blocks going online. */
+  const enableBackground = useCallback(async () => {
+    try {
+      const started = await startBackgroundLocation();
+      setBackground(started);
+    } catch {
+      setBackground(false);
+    }
+  }, []);
+
+  /** "Keep sharing when closed" link for drivers who said "Not now" or did not allow it in settings. */
+  const turnOnBackground = async () => {
+    if (await askDisclosure()) await enableBackground();
+  };
 
   // ------------------------------------------------------------------ location
   const pushLocation = useCallback(async (isOnline: boolean) => {
@@ -201,6 +257,7 @@ export default function DriverHomeScreen() {
       if (cancelled) watcher.current.remove();
     })();
     const timer = setInterval(() => {
+      if (backgroundRef.current) return; // the background service is already reporting
       pushLocation(true).catch(() => setLocationError('Could not reach Atarashi. Retrying…'));
     }, LOCATION_PUSH_MS);
     return () => {
@@ -244,18 +301,47 @@ export default function DriverHomeScreen() {
     return () => clearInterval(timer);
   }, [online, active, loadJobs]);
 
+  // A push (new job, cancellation) is a nudge to refresh now rather than at the next poll.
+  useEffect(
+    () =>
+      onPushReceived(() => {
+        loadActive();
+        if (online) loadJobs();
+      }),
+    [online, loadActive, loadJobs]
+  );
+
   // ------------------------------------------------------------------ actions
   const toggleOnline = async (next: boolean) => {
     if (switching) return;
     setSwitching(true);
     try {
       if (next) {
+        // First "Go online": explain background location before any permission prompt.
+        let answer = await getDisclosureAnswer();
+        const firstTime = answer === null;
+        if (answer === null) answer = (await askDisclosure()) ? 'accepted' : 'declined';
         if (!(await ensureLocation())) return;
         await pushLocation(true);
         setOnline(true);
         setJustDelivered(null);
+        // Ask for "all the time" only right after the disclosure; later just use it when already allowed
+        // (Android opens the settings page on every request, so don't send the driver there each shift).
+        if (answer === 'accepted' && (firstTime || (await Location.getBackgroundPermissionsAsync()).status === 'granted')) {
+          await enableBackground();
+        }
       } else {
-        if (lastFix.current) await pushLocation(false);
+        // Stop the service first so a late background report cannot put us back online.
+        const wasBackground = await isBackgroundLocationRunning();
+        await stopBackgroundLocation();
+        setBackground(false);
+        try {
+          if (lastFix.current) await pushLocation(false);
+        } catch (err) {
+          // Refused (e.g. parcel on board): still online, so keep reporting.
+          if (wasBackground) await enableBackground();
+          throw err;
+        }
         setOnline(false);
         setJobs([]);
       }
@@ -367,6 +453,8 @@ export default function DriverHomeScreen() {
         text: 'Sign out',
         style: 'destructive',
         onPress: async () => {
+          await stopBackgroundLocation();
+          setBackground(false);
           if (online && lastFix.current) await pushLocation(false).catch(() => undefined);
           signOut();
         },
@@ -507,6 +595,11 @@ export default function DriverHomeScreen() {
   // ------------------------------------------------------------------ render
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
+      <BackgroundLocationDisclosure
+        visible={disclosureOpen}
+        onAccept={() => answerDisclosure(true)}
+        onDecline={() => answerDisclosure(false)}
+      />
       <View style={styles.header}>
         <View style={styles.brand}>
           <View style={styles.logoTile}>
@@ -538,7 +631,9 @@ export default function DriverHomeScreen() {
               {active
                 ? 'Your location is shared with the customer until delivery.'
                 : online
-                  ? `Showing jobs within ${radiusKm ?? '--'} km. Keep the app open.`
+                  ? background
+                    ? `Showing jobs within ${radiusKm ?? '--'} km. Location is shared until you go offline.`
+                    : `Showing jobs within ${radiusKm ?? '--'} km. Keep the app open.`
                   : 'Go online to receive delivery jobs near you.'}
             </Text>
           </View>
@@ -553,6 +648,17 @@ export default function DriverHomeScreen() {
             />
           )}
         </NeomorphCard>
+
+        {online && !background && Platform.OS !== 'web' ? (
+          <TouchableOpacity onPress={turnOnBackground} accessibilityRole="button">
+            <NeomorphCard style={styles.card}>
+              <View style={styles.inlineRow}>
+                <MapPin size={16} color={colors.textPrimary} />
+                <Text style={styles.meta}>Get jobs with the app closed: share location in the background</Text>
+              </View>
+            </NeomorphCard>
+          </TouchableOpacity>
+        ) : null}
 
         {locationError ? (
           <NeomorphCard style={styles.card}>

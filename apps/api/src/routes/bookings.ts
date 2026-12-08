@@ -4,6 +4,7 @@ import { BOOKING_STATUSES_BY_TAB, bookingHistoryQuerySchema, createBookingSchema
 import { calculateHaversineDistanceKm, estimateDurationMins } from '../lib/geo.js';
 import { calculateFarePaise } from '../lib/pricing.js';
 import { createBooking, customerCancel } from '../lib/booking-lifecycle.js';
+import { notifyDriverCancelled, notifyNearbyDrivers } from '../lib/booking-notifications.js';
 import { ACTIVE_DRIVER_STATUSES, withoutHandoverCodes, type BookingRecord } from '../store/bookings.js';
 
 interface BookingParams {
@@ -70,6 +71,7 @@ export async function bookingRoutes(app: FastifyInstance) {
     };
     // customer_id is always the verified caller, never a client-supplied value.
     const booking = await createBooking(app.bookings, request.user!.id, input, quote, app.now());
+    notifyNearbyDrivers(app, booking);
     return reply.status(201).send(await customerView(app, booking));
   });
 
@@ -103,6 +105,7 @@ export async function bookingRoutes(app: FastifyInstance) {
     if (!parsed.success) return reply.status(400).send({ error: 'Invalid cancel request', details: parsed.error.issues });
     const result = await customerCancel(app.bookings, request.params.id, request.user!.id, app.now(), parsed.data.reason);
     if (!result.success) return reply.status(result.statusCode).send({ error: result.error, code: result.code });
+    notifyDriverCancelled(app, result.booking!, result.booking!.driver_id, 'customer');
     return reply.send(await customerView(app, result.booking!));
   });
 }

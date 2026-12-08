@@ -187,6 +187,14 @@ export const driverApi = {
       body: JSON.stringify({ is_online: isOnline, location, ...(heading != null ? { heading } : {}) }),
     }),
 
+  /** Saves this phone's Expo push token for the driver app. */
+  registerPushToken: (token: string, platform: 'android' | 'ios') =>
+    request<unknown>('/v1/push-tokens', { method: 'POST', body: JSON.stringify({ token, app: 'driver', platform }) }),
+
+  /** Forgets this phone's push token. Call before signing out (needs the session). */
+  unregisterPushToken: (token: string) =>
+    request<unknown>('/v1/push-tokens/unregister', { method: 'POST', body: JSON.stringify({ token }) }),
+
   /** Pending jobs near the driver's last reported location. 409 when offline or the location is stale. */
   getJobs: () => request<{ radius_km: number; jobs: DriverJob[] }>('/v1/driver/jobs'),
 

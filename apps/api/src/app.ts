@@ -17,6 +17,9 @@ import { adminBookingRoutes } from './routes/admin-bookings.js';
 import { MemoryMoveRepo, SupabaseMoveRepo, type MoveRepo } from './store/moves.js';
 import { MemoryBookingRepo, SupabaseBookingRepo, type BookingRepo } from './store/bookings.js';
 import { legalRoutes } from './routes/legal.js';
+import { pushTokenRoutes } from './routes/push-tokens.js';
+import { MemoryPushTokenRepo, SupabasePushTokenRepo, type PushTokenRepo } from './store/push-tokens.js';
+import { ExpoPushSender, Notifier, type PushSender } from './lib/push.js';
 import { MemoryStore, defaultStore } from './store/memory-store.js';
 import {
   MemoryDocumentStorage,
@@ -51,6 +54,10 @@ declare module 'fastify' {
     moves: MoveRepo;
     /** Parcel bookings and driver status: Supabase in production, memory in tests. */
     bookings: BookingRepo;
+    /** Expo push tokens per user and app. */
+    pushTokens: PushTokenRepo;
+    /** Sends booking pushes in the background; `await app.notifier.idle()` to wait for them. */
+    notifier: Notifier;
     config: ApiConfig;
     /** Current time in ms. Injectable so expiry and cooldown rules can be tested. */
     now: () => number;
@@ -70,6 +77,9 @@ export interface AppOptions extends FastifyServerOptions {
   documents?: DocumentStorage;
   moves?: MoveRepo;
   bookings?: BookingRepo;
+  pushTokens?: PushTokenRepo;
+  /** Defaults to the Expo push service. Tests pass a fake. */
+  pushSender?: PushSender;
   config?: Partial<ApiConfig>;
   now?: () => number;
   /**
@@ -110,6 +120,8 @@ export function buildApp(opts: AppOptions = {}) {
     documents: injectedDocuments,
     moves: injectedMoves,
     bookings: injectedBookings,
+    pushTokens: injectedPushTokens,
+    pushSender: injectedPushSender,
     config: configOverrides,
     now = Date.now,
     ...fastifyOpts
@@ -177,6 +189,18 @@ export function buildApp(opts: AppOptions = {}) {
     'bookings',
     injectedBookings ?? (supabaseClient ? new SupabaseBookingRepo(supabaseClient) : new MemoryBookingRepo())
   );
+
+  const pushTokens =
+    injectedPushTokens ?? (supabaseClient ? new SupabasePushTokenRepo(supabaseClient) : new MemoryPushTokenRepo());
+  app.decorate('pushTokens', pushTokens);
+  app.decorate(
+    'notifier',
+    new Notifier(pushTokens, injectedPushSender ?? new ExpoPushSender(process.env.EXPO_ACCESS_TOKEN || null), app.log)
+  );
+  // Let queued pushes finish before the process exits.
+  app.addHook('onClose', async () => {
+    await app.notifier.idle();
+  });
 
   // Fastify onRequest auth preHandler hook
   app.addHook('onRequest', async (request, reply) => {
@@ -293,6 +317,7 @@ export function buildApp(opts: AppOptions = {}) {
   app.register(adminMoveRoutes);
   app.register(adminBookingRoutes);
   app.register(legalRoutes);
+  app.register(pushTokenRoutes);
 
   return app;
 }

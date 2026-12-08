@@ -4,6 +4,7 @@ import { driverDispatchLocation, matchJobs } from '../lib/job-matching.js';
 import { roadLegs } from '../lib/google-distance.js';
 import { acceptBooking, driverEarningsToday, driverTransition, sendDeliveryOtp } from '../lib/booking-lifecycle.js';
 import { withoutHandoverCodes, type BookingRecord } from '../store/bookings.js';
+import { notifyCustomer, notifyNearbyDrivers } from '../lib/booking-notifications.js';
 
 interface BookingParams {
   id: string;
@@ -135,6 +136,7 @@ export async function driverRoutes(app: FastifyInstance) {
     }
     const result = await acceptBooking(app.bookings, booking.id, driverId, app.now());
     if (!result.success) return reply.status(result.statusCode).send({ error: result.code ?? result.error, message: result.error });
+    notifyCustomer(app, result.booking!, 'driver_assigned');
     return reply.send(driverJobView(result.booking!));
   });
 
@@ -157,7 +159,12 @@ export async function driverRoutes(app: FastifyInstance) {
         attempts_remaining: result.attempts_remaining,
       });
     }
-    return reply.send(driverJobView(result.booking!));
+    const b = result.booking!;
+    if (status === 'picked_up') notifyCustomer(app, b, 'picked_up');
+    else if (status === 'completed') notifyCustomer(app, b, 'delivered');
+    // Released before pickup: the job is open again, so tell the other drivers nearby.
+    else if (status === 'cancelled' && b.status === 'pending') notifyNearbyDrivers(app, b, request.user!.id);
+    return reply.send(driverJobView(b));
   });
 
   // POST /v1/driver/bookings/:id/delivery-otp — send (or resend) the delivery OTP to the customer.
@@ -172,6 +179,7 @@ export async function driverRoutes(app: FastifyInstance) {
         retry_after_seconds: result.retry_after_seconds,
       });
     }
+    notifyCustomer(app, result.booking!, 'delivery_code_ready');
     const otp = result.booking!.delivery_otp!;
     return reply.send({
       expires_at: otp.expires_at,
