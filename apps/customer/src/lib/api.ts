@@ -22,7 +22,7 @@ import type {
 } from '@atarashi/domain';
 import { supabase } from './supabase';
 
-const BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL ?? 'https://atarashi-logistics-api.onrender.com';
+export const BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL ?? 'https://atarashi-logistics-api.onrender.com';
 
 export interface PricingQuoteResult {
   distance_km: number;
@@ -46,6 +46,8 @@ export interface CustomerBooking {
   recipient_name: string;
   recipient_phone: string;
   payment_method: 'cash' | 'online' | 'wallet';
+  /** Online and wallet bookings reach drivers only once 'paid'. Cash stays 'pending' until delivery. */
+  payment_status: 'pending' | 'authorized' | 'paid' | 'failed' | 'refunded';
   driver_notes?: string;
   item?: ItemDetails;
   distance_km: number;
@@ -63,6 +65,29 @@ export interface CustomerBooking {
   accepted_at?: string;
   completed_at?: string;
   cancelled_at?: string;
+}
+
+/** Razorpay order for an online booking, from POST /v1/bookings/:id/payment/order. */
+export interface BookingPaymentOrder {
+  order_id: string;
+  amount_paise: number;
+  currency: 'INR';
+  key_id: string;
+  /** API path of the hosted Razorpay Checkout page for this order. */
+  checkout_path: string;
+}
+
+export interface BookingPaymentVerification {
+  verified: boolean;
+  outcome: 'confirmed' | 'already_applied' | 'refunded' | 'conflict';
+  booking: CustomerBooking;
+}
+
+/** What a cancellation gave back. */
+export interface CancelRefund {
+  refunded_paise: number;
+  /** Razorpay could not take the refund request yet; support retries it. */
+  failed: boolean;
 }
 
 export interface BookingDriver {
@@ -151,6 +176,9 @@ async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> 
     const message =
       response.status === 401
         ? 'Please sign in again to continue.'
+        : // Coded errors (e.g. InsufficientWalletBalance) carry their readable text in `message`.
+        typeof body.message === 'string'
+        ? body.message
         : typeof body.error === 'string'
         ? body.error
         : `Request failed (${response.status})`;
@@ -200,9 +228,23 @@ export const api = {
   createBooking: (params: CreateBookingParams) =>
     requestJson<CustomerBooking>('/v1/bookings', { method: 'POST', body: JSON.stringify(params) }),
 
-  /** Cancels before pickup. */
+  /** Starts (or resumes) online payment for an unpaid online booking. */
+  createBookingPaymentOrder: (id: string) =>
+    requestJson<BookingPaymentOrder>(`/v1/bookings/${encodeURIComponent(id)}/payment/order`, { method: 'POST', body: '{}' }),
+
+  /** Sends Razorpay's signed checkout result to the API, which checks the signature and confirms the booking. */
+  verifyBookingPayment: (
+    id: string,
+    result: { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }
+  ) =>
+    requestJson<BookingPaymentVerification>(`/v1/bookings/${encodeURIComponent(id)}/payment/verify`, {
+      method: 'POST',
+      body: JSON.stringify(result),
+    }),
+
+  /** Cancels before pickup. Anything paid is refunded (card/UPI via Razorpay, wallet to the wallet). */
   cancelBooking: (id: string, reason?: string) =>
-    requestJson<CustomerBooking>(`/v1/bookings/${encodeURIComponent(id)}/cancel`, {
+    requestJson<CustomerBooking & { refund?: CancelRefund }>(`/v1/bookings/${encodeURIComponent(id)}/cancel`, {
       method: 'POST',
       body: JSON.stringify(reason ? { reason } : {}),
     }),

@@ -6,7 +6,7 @@
 
 import { Image } from 'expo-image';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { ArrowDown, ArrowLeft, ArrowUp, Phone, RotateCcw, Repeat, X } from 'lucide-react-native';
+import { ArrowDown, ArrowLeft, ArrowUp, CreditCard, Phone, RotateCcw, Repeat, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Linking, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -15,6 +15,7 @@ import { GOODS_TYPE_LABEL, VALUE_BAND_LABEL, WEIGHT_BAND_LABEL } from '@/compone
 import { NeomorphCard } from '@/components/ui/neomorph-card';
 import { PillButton } from '@/components/ui/pill-button';
 import { ApiError, api, type CustomerBooking } from '@/lib/api';
+import { payForBooking } from '@/lib/booking-payment';
 import { PAYMENT_LABEL, STATUS_LABEL, VEHICLE_LABEL, formatOrderDate, formatPaise } from '@/lib/order-format';
 import { goHome } from '@/lib/post-auth';
 import { setReorderDraft } from '@/lib/reorder';
@@ -26,8 +27,23 @@ const ACTIVE = new Set(['pending', 'assigned', 'picked_up', 'in_transit']);
 const POLL_MS = 5000;
 const MAPS_KEY = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY ?? '';
 
+/** Online/wallet bookings: where the money stands, from the server's payment_status. */
+function paymentLine(order: CustomerBooking): string {
+  if (order.payment_method === 'cash') return order.payment_status === 'paid' ? 'Cash · Paid to driver' : 'Cash to the driver';
+  const label = PAYMENT_LABEL[order.payment_method];
+  switch (order.payment_status) {
+    case 'paid':
+      return `${label} · Paid`;
+    case 'refunded':
+      return order.payment_method === 'wallet' ? `${label} · Refunded to wallet` : `${label} · Refunded`;
+    default:
+      return `${label} · Not paid`;
+  }
+}
+
 const STATUS_HINT: Record<string, string> = {
   pending: 'We are looking for a driver near your pickup point. This screen updates by itself.',
+  awaiting_payment: 'Pay to send this order to drivers.',
   assigned: 'Your driver is on the way to the pickup point.',
   picked_up: 'Your parcel has been picked up.',
   in_transit: 'Your parcel is on the way to the drop-off.',
@@ -69,6 +85,7 @@ export default function OrderDetailScreen() {
   const [state, setState] = useState<'loading' | 'ready' | 'missing' | 'error'>('loading');
   const [refreshError, setRefreshError] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [paying, setPaying] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const load = useCallback(
@@ -111,6 +128,18 @@ export default function OrderDetailScreen() {
     }, [isActive, load])
   );
 
+  const payNow = async () => {
+    if (!order || paying) return;
+    setPaying(true);
+    try {
+      const result = await payForBooking(order.id);
+      if (result.kind === 'error' || result.kind === 'unconfirmed') Alert.alert('Payment', result.message);
+    } finally {
+      setPaying(false);
+      load(true);
+    }
+  };
+
   const placeAgain = () => {
     if (!order) return;
     setReorderDraft(order);
@@ -127,7 +156,18 @@ export default function OrderDetailScreen() {
         onPress: async () => {
           setCancelling(true);
           try {
-            setOrder(await api.cancelBooking(order.id));
+            const cancelled = await api.cancelBooking(order.id);
+            setOrder(cancelled);
+            if (cancelled.refund?.failed) {
+              Alert.alert('Order cancelled', 'Your refund could not be started yet. Our team will process it, no action needed.');
+            } else if (cancelled.refund && cancelled.refund.refunded_paise > 0) {
+              Alert.alert(
+                'Order cancelled',
+                order.payment_method === 'wallet'
+                  ? `${formatPaise(cancelled.refund.refunded_paise)} is back in your wallet.`
+                  : `A refund of ${formatPaise(cancelled.refund.refunded_paise)} has been started. Banks usually take 5–7 working days.`
+              );
+            }
           } catch (err) {
             Alert.alert('Could not cancel', err instanceof ApiError ? err.message : 'Please try again.');
             load(true);
@@ -145,6 +185,7 @@ export default function OrderDetailScreen() {
 
   const showPickupOtp = order && (order.status === 'pending' || order.status === 'assigned') && order.pickup_otp;
   const canCancel = order && (order.status === 'pending' || order.status === 'assigned');
+  const awaitingPayment = order && order.status === 'pending' && order.payment_method === 'online' && order.payment_status === 'pending';
   const mapUrl = order && isActive ? trackingMapUrl(order) : null;
 
   return (
@@ -192,7 +233,7 @@ export default function OrderDetailScreen() {
               <Text style={styles.status}>{STATUS_LABEL[order.status]}</Text>
               {isActive ? <ActivityIndicator size="small" color={colors.textSecondary} /> : null}
             </View>
-            <Text style={styles.hint}>{STATUS_HINT[order.status]}</Text>
+            <Text style={styles.hint}>{STATUS_HINT[awaitingPayment ? 'awaiting_payment' : order.status]}</Text>
             <Text style={styles.meta}>
               Booked {formatOrderDate(order.created_at)}
               {order.status === 'pending' ? ` · ${minutesAgo(order.created_at)} min ago` : ''}
@@ -294,7 +335,7 @@ export default function OrderDetailScreen() {
           <NeomorphCard style={styles.card}>
             <Row label="Vehicle" value={VEHICLE_LABEL[order.vehicle_type]} />
             <Row label="Distance" value={`${order.distance_km.toFixed(1)} km`} />
-            <Row label="Payment" value={PAYMENT_LABEL[order.payment_method]} />
+            <Row label="Payment" value={paymentLine(order)} />
             {order.item ? (
               <>
                 <Row label="Item" value={GOODS_TYPE_LABEL[order.item.goods_type]} />
@@ -316,6 +357,23 @@ export default function OrderDetailScreen() {
               <Text style={styles.totalValue}>{formatPaise(order.fare_paise)}</Text>
             </View>
           </NeomorphCard>
+
+          {awaitingPayment ? (
+            <NeomorphCard style={styles.card}>
+              <Text style={styles.message}>
+                This order is waiting for payment. Drivers will see it as soon as {formatPaise(order.fare_paise)} is paid.
+              </Text>
+              <PillButton
+                title={paying ? 'Opening payment…' : 'Pay now'}
+                variant="dark"
+                size="md"
+                disabled={paying}
+                icon={<CreditCard size={16} color={colors.onDark} />}
+                iconPosition="left"
+                onPress={payNow}
+              />
+            </NeomorphCard>
+          ) : null}
 
           {canCancel ? (
             <PillButton

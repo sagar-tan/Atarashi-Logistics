@@ -44,6 +44,7 @@ import {
 import { LocationPickerModal } from '@/components/location-picker-modal';
 import { MovesSection } from '@/components/moves-section';
 import { OrderHistoryTab } from '@/components/order-history-tab';
+import { PaymentMethodPicker, type BookingPaymentMethod } from '@/components/payment-method-picker';
 import { PackersMoversModal } from '@/components/packers-movers-modal';
 import { ReviewBookingSheet } from '@/components/review-booking-sheet';
 import { SavedPlacesTab } from '@/components/saved-places-tab';
@@ -55,8 +56,9 @@ import { WalletTab } from '@/components/wallet-tab';
 import { useAuth } from '@/context/AuthContext';
 import { useSavedAddresses } from '@/hooks/use-saved-addresses';
 import { ApiError, api, type PricingQuoteResult } from '@/lib/api';
+import { payForBooking } from '@/lib/booking-payment';
 import { cityCenter } from '@/lib/cities';
-import { formatPaise } from '@/lib/order-format';
+import { PAYMENT_LABEL, formatPaise } from '@/lib/order-format';
 import { openSignIn } from '@/lib/post-auth';
 import { takeReorderDraft } from '@/lib/reorder';
 import { normalizeIndianPhone, type SavedAddress, type SavedAddressLabel } from '@/lib/saved-addresses';
@@ -112,6 +114,7 @@ export default function CustomerHomeScreen() {
   const [dropDetails, setDropDetails] = useState<StopDetails>(EMPTY_STOP);
   const [itemDetails, setItemDetails] = useState<ItemDetails>(DEFAULT_ITEM_DETAILS);
   const [note, setNote] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<BookingPaymentMethod>('cash');
   const [showReview, setShowReview] = useState(false);
   const [resumeReviewAfterSignIn, setResumeReviewAfterSignIn] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -329,7 +332,7 @@ export default function CustomerHomeScreen() {
         sender_phone: normalizeIndianPhone(pickupDetails.phone) ?? pickupDetails.phone,
         recipient_name: dropDetails.name.trim(),
         recipient_phone: normalizeIndianPhone(dropDetails.phone) ?? dropDetails.phone,
-        payment_method: 'cash',
+        payment_method: paymentMethod,
         driver_notes: note.trim() || undefined,
         item: itemDetails,
         // Only reachable after the review sheet's checkbox is ticked.
@@ -339,6 +342,16 @@ export default function CustomerHomeScreen() {
       setShowReview(false);
       resetDraft();
       setOngoingCount((n) => n + 1);
+      if (paymentMethod === 'online') {
+        // The booking is saved but hidden from drivers until paid. Whatever happens in checkout, the
+        // order screen shows the server's payment status and offers to pay or cancel.
+        const paid = await payForBooking(booking.id);
+        if (paid.kind === 'cancelled') {
+          Alert.alert('Payment not completed', 'Your order is saved but not sent to drivers yet. Pay from the order screen, or cancel it there.');
+        } else if (paid.kind !== 'paid') {
+          Alert.alert('Payment', paid.message);
+        }
+      }
       router.push({ pathname: '/orders/[id]', params: { id: booking.id } });
     } catch (err) {
       Alert.alert(
@@ -368,9 +381,12 @@ export default function CustomerHomeScreen() {
           ]
         : []),
       ...(note.trim() ? [{ label: 'Note to driver', value: note.trim() }] : []),
-      { label: 'Payment', value: 'Cash to the driver' },
+      {
+        label: 'Payment',
+        value: paymentMethod === 'online' ? 'Pay online now' : paymentMethod === 'cash' ? 'Cash to the driver' : PAYMENT_LABEL.wallet,
+      },
     ],
-    [vehicleConfig.title, selectedQuote, itemDetails, note]
+    [vehicleConfig.title, selectedQuote, itemDetails, note, paymentMethod]
   );
 
   // ---------------------------------------------------------------- header
@@ -653,8 +669,12 @@ export default function CustomerHomeScreen() {
       </NeomorphCard>
       <NeomorphCard style={styles.card}>
         <Text style={styles.cardHeading}>PAYMENT</Text>
-        <Text style={styles.payTitle}>Cash to the driver</Text>
-        <Text style={styles.muted}>Online and wallet payment for deliveries are coming soon.</Text>
+        <PaymentMethodPicker
+          value={paymentMethod}
+          onChange={setPaymentMethod}
+          farePaise={selectedQuote?.fare_paise ?? null}
+          signedIn={Boolean(session)}
+        />
         {selectedQuote ? (
           <View style={styles.totalRow}>
             <Text style={styles.totalLabel}>Estimated fare</Text>
