@@ -33,11 +33,13 @@ export async function payForBooking(bookingId: string): Promise<PaymentOutcome> 
   }
 
   const result = await WebBrowser.openAuthSessionAsync(checkoutUrl, returnUrl);
-  if (result.type !== 'success') return { kind: 'cancelled' };
-
-  const q = Linking.parse(result.url).queryParams ?? {};
+  const q = result.type === 'success' ? Linking.parse(result.url).queryParams ?? {} : {};
   const get = (k: string) => (typeof q[k] === 'string' ? (q[k] as string) : '');
-  if (get('status') !== 'success') return { kind: 'cancelled' };
+  if (get('status') !== 'success') {
+    // The tab may have been closed by hand after paying; Razorpay's webhook may already have confirmed it.
+    const booking = await api.getMyBooking(bookingId).catch(() => null);
+    return booking?.payment_status === 'paid' ? { kind: 'paid' } : { kind: 'cancelled' };
+  }
 
   try {
     const v = await api.verifyBookingPayment(bookingId, {

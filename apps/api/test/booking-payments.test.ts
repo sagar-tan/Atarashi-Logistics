@@ -166,6 +166,10 @@ test('completing a trip snapshots commission; earnings are net; payouts balance 
   assert.equal(cashDone.commission_bps, 2000);
   assert.equal(cashDone.commission_paise, cashCommission);
   assert.equal(cashDone.payment_status, 'paid', 'cash is collected at the drop-off');
+  const customerSees = await view(app, cash.id);
+  assert.equal(customerSees.status, 'completed');
+  assert.equal(customerSees.commission_paise, undefined, 'customers never see the commission');
+  assert.equal(customerSees.commission_bps, undefined);
 
   // One wallet-paid trip.
   store.topupWallet('cust-pay', 100_000, 'seed_topup');
@@ -413,4 +417,31 @@ test('wallet: pays from the balance at booking, refuses when short, refunds to t
   // Refunding again (admin retry) credits nothing more.
   await app.inject({ method: 'POST', url: `/v1/admin/bookings/${b.id}/refund`, headers: ADMIN });
   assert.equal(balance(), 50_000);
+});
+
+test('admin cancel after pickup does not refund automatically; an explicit refund does', async (t) => {
+  const { app, gateway } = setup();
+  t.after(() => app.close());
+  const b = (await book(app, 'online')).json();
+  const orderId = (await order(app, b.id)).json().order_id as string;
+  await verify(app, b.id, orderId, 'pay_F1');
+  await jobsFor(app);
+  const pickupOtp = (await view(app, b.id)).pickup_otp;
+  await app.inject({ method: 'POST', url: `/v1/driver/bookings/${b.id}/accept`, headers: D1 });
+  await app.inject({ method: 'POST', url: `/v1/driver/bookings/${b.id}/transition`, headers: D1, payload: { status: 'picked_up', code: pickupOtp } });
+
+  const cancelled = await app.inject({
+    method: 'POST',
+    url: `/v1/admin/bookings/${b.id}/cancel`,
+    headers: ADMIN,
+    payload: { reason: 'Parcel damaged in transit' },
+  });
+  assert.equal(cancelled.statusCode, 200);
+  assert.deepEqual(cancelled.json().refund, { refunded_paise: 0, failed: false });
+  assert.equal(gateway.refunds.length, 0, 'after pickup: no automatic refund');
+
+  const refunded = await app.inject({ method: 'POST', url: `/v1/admin/bookings/${b.id}/refund`, headers: ADMIN });
+  assert.equal(refunded.json().refund.refunded_paise, b.fare_paise);
+  assert.equal(gateway.refunds.length, 1);
+
 });

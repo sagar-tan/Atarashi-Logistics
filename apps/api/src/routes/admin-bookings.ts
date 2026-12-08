@@ -86,11 +86,16 @@ export async function adminBookingRoutes(app: FastifyInstance) {
   app.post<{ Params: BookingParams }>('/v1/admin/bookings/:id/cancel', adminOnly, async (request, reply) => {
     const parsed = cancelSchema.safeParse(request.body ?? {});
     if (!parsed.success) return reply.status(400).send({ error: 'A reason (3-200 characters) is required.' });
+    const before = await app.bookings.get(request.params.id);
     const result = await adminCancel(app.bookings, request.params.id, request.user!.id, app.now(), parsed.data.reason);
     if (!result.success) return reply.status(result.statusCode).send({ error: result.error, code: result.code });
     request.log.info({ bookingId: request.params.id, adminId: request.user!.id }, 'Booking cancelled by admin');
-    // Refund whatever was paid. Card/UPI refunds go back through Razorpay; wallet payments to the wallet.
-    const refund = await refundCancelledBooking(paymentDeps(app, request.log), result.booking!, `Cancelled by Atarashi: ${parsed.data.reason}`);
+    // Cancelled before pickup: refund whatever was paid (card/UPI through Razorpay, wallet to the wallet).
+    // After pickup the refund is a deliberate decision: POST /v1/admin/bookings/:id/refund.
+    const beforePickup = before?.status === 'pending' || before?.status === 'assigned';
+    const refund = beforePickup
+      ? await refundCancelledBooking(paymentDeps(app, request.log), result.booking!, `Cancelled by Atarashi: ${parsed.data.reason}`)
+      : { refunded_paise: 0, failed: false };
     const booking = (await app.bookings.get(result.booking!.id)) ?? result.booking!;
     return reply.send({ ...(await adminView([booking]))[0], refund });
   });

@@ -67,7 +67,15 @@ export class RazorpayGateway implements PaymentGateway {
   async createOrder(input: CreateOrderInput) {
     const body = await call<{ id: string }>(
       '/orders',
-      { amount: input.amount_paise, currency: 'INR', receipt: input.receipt.slice(0, 40), notes: input.notes },
+      {
+        amount: input.amount_paise,
+        currency: 'INR',
+        receipt: input.receipt.slice(0, 40),
+        notes: input.notes,
+        // Capture on authorisation, so a verified checkout is real money (and can be refunded) whatever
+        // the account's dashboard capture setting is.
+        payment_capture: true,
+      },
       'order'
     );
     return { id: body.id };

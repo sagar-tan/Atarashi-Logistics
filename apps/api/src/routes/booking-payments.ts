@@ -131,7 +131,16 @@ function page(title: string, options: Record<string, unknown> | null, returnUrl:
   }
   opts.theme = { color: '#111813' };
   opts.handler = function (r) {
-    back({ status: 'success', razorpay_order_id: r.razorpay_order_id, razorpay_payment_id: r.razorpay_payment_id, razorpay_signature: r.razorpay_signature });
+    var params = { status: 'success', razorpay_order_id: r.razorpay_order_id, razorpay_payment_id: r.razorpay_payment_id, razorpay_signature: r.razorpay_signature };
+    // Some browsers block a scripted jump to an app link; a tapped link always works.
+    var q = Object.keys(params).map(function (k) { return k + '=' + encodeURIComponent(params[k]); }).join('&');
+    var link = document.getElementById('return');
+    link.href = ret + (ret.indexOf('?') >= 0 ? '&' : '?') + q;
+    document.getElementById('title').textContent = 'Payment received';
+    document.getElementById('pay').style.display = 'none';
+    document.getElementById('cancel').style.display = 'none';
+    link.style.display = 'block';
+    back(params);
   };
   opts.modal = { ondismiss: function () { back({ status: 'cancelled' }); } };
   var rzp = new Razorpay(opts);
@@ -150,9 +159,11 @@ main{background:#fff;border-radius:24px;padding:32px 24px;max-width:360px;width:
 h1{font-size:22px;margin:0 0 20px}
 button{display:block;width:100%;border:0;border-radius:999px;padding:14px;font-size:16px;font-weight:600;margin-top:12px;cursor:pointer}
 #pay{background:#111813;color:#fff}#cancel{background:#E7ECE7;color:#111813}
+.return{border-radius:999px;padding:14px;font-size:16px;font-weight:600;margin-top:12px;background:#111813;color:#fff;text-decoration:none}
 </style></head>
-<body><main><h1>${escapeHtml(title)}</h1>
-${options ? '<button id="pay">Pay now</button>' : ''}<button id="cancel">Back to the app</button></main>
+<body><main><h1 id="title">${escapeHtml(title)}</h1>
+${options ? '<button id="pay">Pay now</button>' : ''}<button id="cancel">Back to the app</button>
+<a id="return" class="return" style="display:none">Return to Atarashi</a></main>
 ${script}
 </body></html>`;
 }

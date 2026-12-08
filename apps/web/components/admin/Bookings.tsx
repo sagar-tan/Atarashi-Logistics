@@ -266,11 +266,14 @@ export function Bookings() {
               </dl>
               {refundOutstanding && (
                 <div className="review-actions">
-                  <p className="hint">This booking was cancelled after payment, but the refund has not gone through.</p>
+                  <p className="hint">
+                    This booking was cancelled but its payment has not been refunded: either the automatic refund failed, or it
+                    was cancelled after pickup (no automatic refund). Refund if the customer should get the money back.
+                  </p>
                   {actionError && <div className="form-error">{actionError}</div>}
                   <div className="review-buttons">
                     <button className="primary-button" onClick={retryRefund} disabled={acting}>
-                      {acting ? 'Refunding…' : 'Retry refund'}
+                      {acting ? 'Refunding…' : 'Refund payment'}
                     </button>
                   </div>
                 </div>

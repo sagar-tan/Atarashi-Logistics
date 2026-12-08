@@ -19,7 +19,8 @@ const cancelSchema = z.object({ reason: z.string().trim().max(200).optional() })
  * who it is and where they are.
  */
 export async function customerView(app: FastifyInstance, b: BookingRecord) {
-  const { delivery_otp, ...rest } = b;
+  // Commission is between Atarashi and the driver; the customer sees the fare only.
+  const { delivery_otp, commission_bps: _bps, commission_paise: _commission, ...rest } = b;
   const view: Record<string, unknown> = {
     ...rest,
     delivery_otp: delivery_otp && b.status === 'in_transit' ? { code: delivery_otp.code, expires_at: delivery_otp.expires_at } : null,
