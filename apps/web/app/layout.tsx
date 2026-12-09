@@ -6,9 +6,9 @@ const body = Manrope({ subsets: ['latin'], variable: '--font-body', display: 'sw
 const display = Plus_Jakarta_Sans({ subsets: ['latin'], variable: '--font-display', weight: ['600', '700', '800'], display: 'swap' });
 
 export const metadata: Metadata = {
-  title: { default: 'Atarashi Logistics · Parcel delivery and house shifting', template: '%s · Atarashi Logistics' },
+  title: { default: 'Atarashi Logistics · Parcel delivery', template: '%s · Atarashi Logistics' },
   description:
-    'Book parcel pickups and house shifting in Greater Noida and Bhiwadi. Verified drivers, OTP-confirmed pickup and delivery, live tracking.',
+    'Book parcel pickups in Greater Noida and Bhiwadi. Verified drivers, OTP-confirmed pickup and delivery, live tracking.',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

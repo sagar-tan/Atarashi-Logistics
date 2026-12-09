@@ -93,14 +93,6 @@ export function Overview() {
                   </dd>
                 </div>
                 <div>
-                  <dt>House shifting requests</dt>
-                  <dd>
-                    <a className="text-link" href="/admin/moves">
-                      {data.open_move_requests} open
-                    </a>
-                  </dd>
-                </div>
-                <div>
                   <dt>Bookings without a driver</dt>
                   <dd>
                     <a className="text-link" href="/admin/bookings">

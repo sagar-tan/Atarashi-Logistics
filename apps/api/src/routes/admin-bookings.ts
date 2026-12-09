@@ -48,12 +48,11 @@ export async function adminBookingRoutes(app: FastifyInstance) {
     const now = app.now();
     const todayIso = new Date(istMidnight(now)).toISOString();
     const freshIso = new Date(now - app.config.driverLocationMaxAgeSeconds * 1000).toISOString();
-    const [counts, completedToday, online, pendingVerifications, openMoves, recent, customers] = await Promise.all([
+    const [counts, completedToday, online, pendingVerifications, recent, customers] = await Promise.all([
       app.bookings.countByStatus(),
       app.bookings.completedSince(todayIso),
       app.bookings.onlineDrivers(freshIso),
       app.verifications.listByStatus('pending_review'),
-      app.moves.listByStatus(['requested', 'quoted', 'confirmed', 'crew_assigned', 'in_progress']),
       app.bookings.listAll(null, 10),
       customerCount(app),
     ]);
@@ -67,7 +66,6 @@ export async function adminBookingRoutes(app: FastifyInstance) {
       drivers_online: online.length,
       customers,
       pending_driver_verifications: pendingVerifications.length,
-      open_move_requests: openMoves.length,
       recent_bookings: await adminView(recent),
     });
   });

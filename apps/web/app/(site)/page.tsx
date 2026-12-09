@@ -16,8 +16,8 @@ export default function HomePage() {
             <Link className="btn btn-primary" href="/contact">
               Talk to us
             </Link>
-            <Link className="btn btn-outline" href="/house-shifting">
-              House shifting
+            <Link className="btn btn-outline" href="/drive-with-us">
+              Drive with us
             </Link>
           </div>
           <p className="note">The Atarashi customer app is being prepared for Google Play.</p>

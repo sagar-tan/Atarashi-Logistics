@@ -97,7 +97,7 @@ export class MemoryStore {
 
   /**
    * Generic ledger write (debits negative, refunds positive). Idempotent on the key, like topupWallet.
-   * Used by in-memory move booking-amount payments and refunds.
+   * Used by in-memory wallet payments and refunds for bookings.
    */
   public recordLedgerEntry(
     userId: string,

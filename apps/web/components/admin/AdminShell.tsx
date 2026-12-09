@@ -8,7 +8,6 @@ const NAV = [
   { href: '/admin', icon: '◫', label: 'Overview' },
   { href: '/admin/bookings', icon: '↗', label: 'Bookings' },
   { href: '/admin/payouts', icon: '₹', label: 'Driver payouts' },
-  { href: '/admin/moves', icon: '▣', label: 'Packers & Movers' },
   { href: '/admin/drivers', icon: '⌖', label: 'Driver verification' },
 ];
 

@@ -42,10 +42,8 @@ import {
   WEIGHT_BAND_LABEL,
 } from '@/components/item-details-card';
 import { LocationPickerModal } from '@/components/location-picker-modal';
-import { MovesSection } from '@/components/moves-section';
 import { OrderHistoryTab } from '@/components/order-history-tab';
 import { PaymentMethodPicker, type BookingPaymentMethod } from '@/components/payment-method-picker';
-import { PackersMoversModal } from '@/components/packers-movers-modal';
 import { ReviewBookingSheet } from '@/components/review-booking-sheet';
 import { SavedPlacesTab } from '@/components/saved-places-tab';
 import { StopDetailsCard, isStopPhoneValid, type StopDetails } from '@/components/stop-details-card';
@@ -119,8 +117,6 @@ export default function CustomerHomeScreen() {
   const [resumeReviewAfterSignIn, setResumeReviewAfterSignIn] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  const [showPackersMovers, setShowPackersMovers] = useState(false);
-  const [movesRefreshKey, setMovesRefreshKey] = useState(0);
   const [ongoingCount, setOngoingCount] = useState(0);
 
   const vehicleConfig = VEHICLES.find((v) => v.type === vehicle) ?? VEHICLES[0];
@@ -458,16 +454,6 @@ export default function CustomerHomeScreen() {
           <ChevronRight size={18} color={colors.textSecondary} />
         </NeomorphCard>
       ))}
-      <NeomorphCard style={styles.serviceCard} onPress={() => setShowPackersMovers(true)}>
-        <View style={styles.serviceIcon}>
-          <Building2 size={22} color={colors.primaryDark} />
-        </View>
-        <View style={styles.flex}>
-          <Text style={styles.serviceTitle}>House shifting</Text>
-          <Text style={styles.serviceSub}>Packers & Movers · get a quote</Text>
-        </View>
-        <ChevronRight size={18} color={colors.textSecondary} />
-      </NeomorphCard>
 
       {savedAddressBook.addresses.length > 0 ? (
         <>
@@ -707,7 +693,6 @@ export default function CustomerHomeScreen() {
         {navTab === 'dispatch' && step === 'details' && detailsStep}
         {navTab === 'activity' && (
           <View>
-            <MovesSection refreshKey={movesRefreshKey} />
             <OrderHistoryTab signedIn={Boolean(session)} onSignIn={openSignIn} />
           </View>
         )}
@@ -778,24 +763,6 @@ export default function CustomerHomeScreen() {
           setContinueToVehicles(false);
         }}
         onConfirm={onPlaceChosen}
-      />
-
-      <PackersMoversModal
-        visible={showPackersMovers}
-        onClose={() => setShowPackersMovers(false)}
-        pickupAddress={pickup?.address ?? ''}
-        dropAddress={dropoff?.address ?? ''}
-        onBookingConfirmed={(move) => {
-          setShowPackersMovers(false);
-          setMovesRefreshKey((k) => k + 1);
-          setNavTab('activity');
-          Alert.alert(
-            'Request sent',
-            `Your house shifting request for ${move.move_date} is with our team. They will send the final quote (estimate ₹${Math.round(
-              move.estimate_paise / 100
-            ).toLocaleString('en-IN')}) in the Orders tab. Nothing is charged until you accept it.`
-          );
-        }}
       />
     </SafeAreaView>
   );

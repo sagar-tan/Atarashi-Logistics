@@ -8,7 +8,7 @@ export function SiteFooter() {
         <div className="cols">
           <div>
             <strong>Atarashi Logistics</strong>
-            Parcel delivery and house shifting in {CITIES.join(' and ')}.
+            Parcel delivery in {CITIES.join(' and ')}.
           </div>
           <div>
             <strong>Company</strong>

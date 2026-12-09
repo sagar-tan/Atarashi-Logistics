@@ -2,7 +2,6 @@ import Link from 'next/link';
 
 const LINKS = [
   { href: '/', label: 'Parcel delivery' },
-  { href: '/house-shifting', label: 'House shifting' },
   { href: '/drive-with-us', label: 'Drive with us' },
   { href: '/contact', label: 'Contact' },
 ];

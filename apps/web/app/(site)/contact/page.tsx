@@ -7,7 +7,7 @@ export default function ContactPage() {
   return (
     <div className="container prose">
       <h1>Contact us</h1>
-      <p>For bookings, house shifting, joining as a driver or anything else, write or call.</p>
+      <p>For bookings, joining as a driver or anything else, write or call.</p>
       <div className="grid">
         <div className="card">
           <h3>Email</h3>

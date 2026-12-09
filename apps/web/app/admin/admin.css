@@ -56,14 +56,8 @@ a.outline-button{display:grid;place-items:center;text-decoration:none}
 button:disabled{opacity:.6;cursor:default}
 @media(max-width:900px){.review-layout{grid-template-columns:1fr}}
 
-/* Packers & Movers queue */
-.move-tabs{flex-wrap:wrap}
+/* Detail panels: lists, forms, history (used by payouts) */
 .review-row small.no-caps{text-transform:none}
-.status-chip.move-requested{background:#f6efe3;color:#946c2e}
-.status-chip.move-quoted{background:#eef1f8;color:#43598f}
-.status-chip.move-confirmed,.status-chip.move-crew_assigned,.status-chip.move-in_progress{background:#e8f3eb;color:#31835e}
-.status-chip.move-completed{background:#f0f2f0;color:#3f5247}
-.status-chip.move-cancelled{background:#fbeeee;color:#a33b2f}
 .review-facts dd small{font-size:11px;color:#87938b}
 .move-columns{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:6px}
 .move-subhead{font:700 11px var(--font-body);letter-spacing:.6px;text-transform:uppercase;color:#68776f;margin:10px 0 6px}

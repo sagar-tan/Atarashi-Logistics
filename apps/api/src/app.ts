@@ -11,10 +11,7 @@ import { userRoutes } from './routes/user.js';
 import { msg91Routes } from './routes/msg91.js';
 import { driverVerificationRoutes } from './routes/driver-verification.js';
 import { adminRoutes } from './routes/admin.js';
-import { moveRoutes } from './routes/moves.js';
-import { adminMoveRoutes } from './routes/admin-moves.js';
 import { adminBookingRoutes } from './routes/admin-bookings.js';
-import { MemoryMoveRepo, SupabaseMoveRepo, type MoveRepo } from './store/moves.js';
 import { MemoryBookingRepo, SupabaseBookingRepo, type BookingRepo } from './store/bookings.js';
 import { legalRoutes } from './routes/legal.js';
 import { bookingPaymentRoutes } from './routes/booking-payments.js';
@@ -60,8 +57,6 @@ declare module 'fastify' {
     supabase: SupabaseClient | null;
     verifications: DriverVerificationRepo;
     documents: DocumentStorage;
-    /** Packers & Movers requests: Supabase in production, memory in tests/local without a key. */
-    moves: MoveRepo;
     /** Parcel bookings and driver status: Supabase in production, memory in tests. */
     bookings: BookingRepo;
     /** Razorpay orders, wallet payments and refunds for bookings; driver payouts. */
@@ -91,7 +86,6 @@ export interface AppOptions extends FastifyServerOptions {
   supabase?: SupabaseClient | null;
   verifications?: DriverVerificationRepo;
   documents?: DocumentStorage;
-  moves?: MoveRepo;
   bookings?: BookingRepo;
   bookingPayments?: BookingPaymentRepo;
   payments?: PaymentGateway;
@@ -137,7 +131,6 @@ export function buildApp(opts: AppOptions = {}) {
     supabase: _ignoredSupabase,
     verifications: injectedVerifications,
     documents: injectedDocuments,
-    moves: injectedMoves,
     bookings: injectedBookings,
     bookingPayments: injectedBookingPayments,
     payments: injectedPayments,
@@ -200,11 +193,6 @@ export function buildApp(opts: AppOptions = {}) {
   app.decorate(
     'documents',
     injectedDocuments ?? (supabaseClient ? new SupabaseDocumentStorage(supabaseClient) : new MemoryDocumentStorage())
-  );
-
-  app.decorate(
-    'moves',
-    injectedMoves ?? (supabaseClient ? new SupabaseMoveRepo(supabaseClient) : new MemoryMoveRepo(store))
   );
 
   const bookingRepo: BookingRepo =
@@ -345,8 +333,6 @@ export function buildApp(opts: AppOptions = {}) {
   app.register(msg91Routes);
   app.register(driverVerificationRoutes);
   app.register(adminRoutes);
-  app.register(moveRoutes);
-  app.register(adminMoveRoutes);
   app.register(adminBookingRoutes);
   app.register(legalRoutes);
   app.register(bookingPaymentRoutes);
