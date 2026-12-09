@@ -10,6 +10,7 @@
  * Upstream: Razorpay servers. Downstream: lib/wallet-service.ts and lib/booking-payments.ts (same idempotent paths as the verify routes).
  */
 
+import { notifyNearbyDrivers } from '../lib/booking-notifications.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { loadOrder, settleOrder } from '../lib/wallet-service.js';
 import { webhookSignatureValid } from '../lib/razorpay.js';
@@ -86,7 +87,8 @@ export const walletWebhookRoutes: FastifyPluginAsync = async (app) => {
         request.log.error({ order_id: bookingOrder.order_id }, 'webhook amount does not match booking order; ignored');
         return reply.send({ received: true });
       }
-      const { outcome } = await settleBookingPayment(paymentDeps(app, request.log), bookingOrder, payment.id, 'webhook');
+      const { outcome, booking } = await settleBookingPayment(paymentDeps(app, request.log), bookingOrder, payment.id, 'webhook');
+      if (outcome === 'confirmed' && booking) notifyNearbyDrivers(app, booking);
       request.log.info({ order_id: bookingOrder.order_id, outcome }, 'booking payment webhook applied');
       return reply.send({ received: true });
     } catch (err) {

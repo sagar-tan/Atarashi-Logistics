@@ -256,6 +256,14 @@ export const api = {
     return requestJson<BookingHistoryPage>(`/v1/bookings?${qs.toString()}`);
   },
 
+  /** Saves this phone's Expo push token for the customer app. */
+  registerPushToken: (token: string, platform: 'android' | 'ios') =>
+    requestJson<unknown>('/v1/push-tokens', { method: 'POST', body: JSON.stringify({ token, app: 'customer', platform }) }),
+
+  /** Forgets this phone's push token. Call before signing out (needs the session). */
+  unregisterPushToken: (token: string) =>
+    requestJson<unknown>('/v1/push-tokens/unregister', { method: 'POST', body: JSON.stringify({ token }) }),
+
   /** One of the customer's bookings; null when it does not exist or is not theirs. Throws on other failures. */
   async getMyBooking(id: string): Promise<CustomerBooking | null> {
     try {

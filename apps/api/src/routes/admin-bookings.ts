@@ -6,6 +6,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { bookingStatusSchema, type BookingStatus } from '@atarashi/domain';
 import { adminCancel, istMidnight } from '../lib/booking-lifecycle.js';
+import { notifyCustomer, notifyDriverCancelled } from '../lib/booking-notifications.js';
 import { withoutHandoverCodes, type BookingRecord } from '../store/bookings.js';
 import { paymentDeps, refundCancelledBooking } from '../lib/booking-payments.js';
 
@@ -96,6 +97,8 @@ export async function adminBookingRoutes(app: FastifyInstance) {
     const refund = beforePickup
       ? await refundCancelledBooking(paymentDeps(app, request.log), result.booking!, `Cancelled by Atarashi: ${parsed.data.reason}`)
       : { refunded_paise: 0, failed: false };
+    notifyCustomer(app, result.booking!, 'cancelled_by_admin');
+    notifyDriverCancelled(app, result.booking!, result.booking!.driver_id, 'admin');
     const booking = (await app.bookings.get(result.booking!.id)) ?? result.booking!;
     return reply.send({ ...(await adminView([booking]))[0], refund });
   });

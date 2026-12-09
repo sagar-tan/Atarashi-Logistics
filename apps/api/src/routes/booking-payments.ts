@@ -9,6 +9,7 @@
  * The booking is confirmed by whichever of verify and the webhook (routes/wallet-webhook.ts) arrives
  * first; the other is a no-op.
  */
+import { notifyNearbyDrivers } from '../lib/booking-notifications.js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { PaymentProviderError, checkoutSignatureValid } from '../lib/razorpay.js';
@@ -66,6 +67,7 @@ export async function bookingPaymentRoutes(app: FastifyInstance) {
       if (outcome === 'conflict' || !booking) {
         return reply.status(409).send({ verified: false, error: 'This order was paid by a different payment.' });
       }
+      if (outcome === 'confirmed') notifyNearbyDrivers(app, booking);
       return reply.send({
         verified: true,
         outcome,

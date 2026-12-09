@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
 import { supabase } from '@/lib/supabase';
+import { registerForPush, unregisterPush } from '@/lib/push';
 
 export interface OnboardingProfile {
   id: string;
@@ -149,6 +150,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  // Booking updates as push notifications while signed in (asks for permission once).
+  const userId = session?.user.id;
+  useEffect(() => {
+    if (userId) registerForPush();
+  }, [userId]);
+
   const refreshStatus = async (): Promise<OnboardingStatus | null> => {
     if (!session) return null;
     return await fetchStatus(session);
@@ -157,6 +164,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signOut = async () => {
     setIsLoading(true);
     try {
+      // Before signOut: the server needs the session to know whose token this is.
+      await unregisterPush();
       await supabase.auth.signOut();
     } finally {
       setSession(null);

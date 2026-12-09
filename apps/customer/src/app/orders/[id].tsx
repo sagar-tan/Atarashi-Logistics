@@ -16,6 +16,7 @@ import { NeomorphCard } from '@/components/ui/neomorph-card';
 import { PillButton } from '@/components/ui/pill-button';
 import { ApiError, api, type CustomerBooking } from '@/lib/api';
 import { payForBooking } from '@/lib/booking-payment';
+import { onPushReceived } from '@/lib/push';
 import { PAYMENT_LABEL, STATUS_LABEL, VEHICLE_LABEL, formatOrderDate, formatPaise } from '@/lib/order-format';
 import { goHome } from '@/lib/post-auth';
 import { setReorderDraft } from '@/lib/reorder';
@@ -109,6 +110,11 @@ export default function OrderDetailScreen() {
   useEffect(() => {
     load();
   }, [load]);
+
+  // A push about this order is a nudge to refresh now instead of at the next poll.
+  useEffect(() => onPushReceived((data) => {
+    if (data.booking_id === id) load(true);
+  }), [id, load]);
 
   // Poll only while this screen is focused and the order can still change.
   const isActive = order ? ACTIVE.has(order.status) : false;

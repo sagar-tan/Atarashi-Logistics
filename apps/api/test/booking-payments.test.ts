@@ -7,6 +7,8 @@ import { MemoryStore } from '../src/store/memory-store.js';
 import { MemoryDriverVerificationRepo } from '../src/store/driver-verification.js';
 import { MemoryCommissionRates, balanceEffectPaise, commissionPaise, driverEarningPaise } from '../src/lib/commission.js';
 import type { CreateOrderInput, PaymentGateway, RefundResult } from '../src/lib/razorpay.js';
+import { MemoryPushTokenRepo } from '../src/store/push-tokens.js';
+import type { PushMessage, PushSender } from '../src/lib/push.js';
 
 process.env.RAZORPAY_KEY_SECRET = 'unit_key_secret';
 process.env.RAZORPAY_WEBHOOK_SECRET = 'unit_webhook_secret';
@@ -444,4 +446,52 @@ test('admin cancel after pickup does not refund automatically; an explicit refun
   assert.equal(refunded.json().refund.refunded_paise, b.fare_paise);
   assert.equal(gateway.refunds.length, 1);
 
+});
+
+test('nearby drivers get a "new job" push only once an online booking is paid', async () => {
+  const sent: PushMessage[] = [];
+  const sender: PushSender = {
+    async send(messages) {
+      sent.push(...messages);
+      return messages.map(() => ({ status: 'ok' as const }));
+    },
+  };
+  const verifications = new MemoryDriverVerificationRepo();
+  verifications.seed('pd1', { status: 'approved', vehicle_type: 'bike', full_name: 'Pay Driver' });
+  const app = buildApp({
+    store: new MemoryStore(),
+    bookings: new MemoryBookingRepo(),
+    verifications,
+    payments: new FakeGateway(),
+    commission: new MemoryCommissionRates({ bike: 2000, auto: 2000, car: 2000, pickup: 2000 }),
+    pushTokens: new MemoryPushTokenRepo(),
+    pushSender: sender,
+    config: { jobRadiusKm: 5, driverLocationMaxAgeSeconds: 120, googleMapsServerKey: null },
+    logger: false,
+    allowTestTokens: true,
+  });
+  const reg = await app.inject({
+    method: 'POST',
+    url: '/v1/push-tokens',
+    headers: D1,
+    payload: { token: 'ExponentPushToken[pd1]', app: 'driver', platform: 'android' },
+  });
+  assert.equal(reg.statusCode, 204, reg.body);
+  await app.inject({ method: 'POST', url: '/v1/driver/status', headers: D1, payload: { is_online: true, location: PICKUP } });
+  const newJobs = () => sent.filter((m) => m.data.type === 'new_job').length;
+
+  const b = (await book(app, 'online')).json();
+  await app.notifier.idle();
+  assert.equal(newJobs(), 0, 'unpaid online booking must not be pushed');
+
+  const orderId = (await order(app, b.id)).json().order_id as string;
+  assert.equal((await verify(app, b.id, orderId, 'pay_push1')).statusCode, 200);
+  // The webhook for the same payment must not push a second time.
+  await captured(app, orderId, 'pay_push1', b.fare_paise);
+  await app.notifier.idle();
+  assert.equal(newJobs(), 1);
+
+  await book(app, 'cash');
+  await app.notifier.idle();
+  assert.equal(newJobs(), 2, 'cash bookings are pushed straight away');
 });

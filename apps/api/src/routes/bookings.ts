@@ -4,7 +4,8 @@ import { BOOKING_STATUSES_BY_TAB, bookingHistoryQuerySchema, createBookingSchema
 import { calculateHaversineDistanceKm, estimateDurationMins } from '../lib/geo.js';
 import { calculateFarePaise } from '../lib/pricing.js';
 import { createBooking, customerCancel } from '../lib/booking-lifecycle.js';
-import { ACTIVE_DRIVER_STATUSES, withoutHandoverCodes, type BookingRecord } from '../store/bookings.js';
+import { notifyDriverCancelled, notifyNearbyDrivers } from '../lib/booking-notifications.js';
+import { ACTIVE_DRIVER_STATUSES, isDispatchable, withoutHandoverCodes, type BookingRecord } from '../store/bookings.js';
 import { paymentDeps, refundCancelledBooking } from '../lib/booking-payments.js';
 
 interface BookingParams {
@@ -112,6 +113,8 @@ export async function bookingRoutes(app: FastifyInstance) {
       });
       booking = (await app.bookings.get(booking.id)) ?? booking;
     }
+    // Only bookings drivers can already see (cash, or paid from the wallet). Online bookings notify on payment.
+    if (isDispatchable(booking)) notifyNearbyDrivers(app, booking);
     return reply.status(201).send(await customerView(app, booking));
   });
 
@@ -147,6 +150,7 @@ export async function bookingRoutes(app: FastifyInstance) {
     if (!result.success) return reply.status(result.statusCode).send({ error: result.error, code: result.code });
     // Cancelled before pickup: whatever was paid goes back (card/UPI via Razorpay, wallet to the wallet).
     const refund = await refundCancelledBooking(paymentDeps(app, request.log), result.booking!, 'Cancelled by customer');
+    notifyDriverCancelled(app, result.booking!, result.booking!.driver_id, 'customer');
     const booking = (await app.bookings.get(result.booking!.id)) ?? result.booking!;
     return reply.send({ ...(await customerView(app, booking)), refund });
   });
