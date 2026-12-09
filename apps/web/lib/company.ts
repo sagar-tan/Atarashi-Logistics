@@ -1,17 +1,23 @@
 /**
- * Company facts used on the website. Source: the atarashi-business-context skill (Atarashi-Website repo).
+ * Company facts used on the website. Source: the atarashiev.in site (same entity), per the owner.
  * Do not add claims here that are not in that source or not true of the shipped apps.
  */
 export const COMPANY = {
-  legalName: 'Atarashi Denka Bijon Power System India Pvt Ltd',
+  // Same entity and contacts as atarashiev.in (Atarashi-EV-Web lib/company.ts), per the owner, 2026-12-09.
+  legalName: 'Atarashi EV Private Limited',
   brand: 'Atarashi Group',
   groupSite: 'https://www.atarashiin.org',
-  email: 'info@atarashiin.org',
-  phone: '01493-493168',
-  phoneHref: 'tel:+911493493168',
+  email: 'director@atarashiev.in',
+  phone: '+91 94668 74681',
+  phoneHref: 'tel:+919466874681',
+  /** From the GST registration certificate (Form GST REG-06), as published on atarashiev.in. */
+  gstin: '08AAZCA7538H1ZY',
   offices: [
-    { name: 'Head office', address: 'TC-715, Capital High Street, Phool Bagh, Bhiwadi, Rajasthan 301019' },
-    { name: 'Noida office', address: 'Office No. 504, Floor P5, NPX Tower, Sector-153, Noida, Uttar Pradesh 201305' },
+    {
+      name: 'Principal place of business',
+      address:
+        'Off No. TC-715, 7th Floor, R-Tech Capital High Street, Bhiwadi Industrial Area, Phool Bagh Chowk, Bhiwadi, District Khairthal Tijara, Rajasthan 301019',
+    },
   ],
 } as const;
 
