@@ -4,7 +4,7 @@ COPY package.json package-lock.json ./
 COPY packages/domain/package.json packages/domain/package.json
 COPY apps/customer/package.json apps/customer/package.json
 COPY apps/driver/package.json apps/driver/package.json
-COPY apps/admin/package.json apps/admin/package.json
+COPY apps/web/package.json apps/web/package.json
 COPY apps/api/package.json apps/api/package.json
 RUN npm ci --workspace=@atarashi/api --workspace=@atarashi/domain
 COPY packages/domain packages/domain
@@ -18,7 +18,7 @@ COPY package.json package-lock.json ./
 COPY packages/domain/package.json packages/domain/package.json
 COPY apps/customer/package.json apps/customer/package.json
 COPY apps/driver/package.json apps/driver/package.json
-COPY apps/admin/package.json apps/admin/package.json
+COPY apps/web/package.json apps/web/package.json
 COPY apps/api/package.json apps/api/package.json
 RUN npm ci --omit=dev --workspace=@atarashi/api --workspace=@atarashi/domain
 COPY packages/domain/src packages/domain/src
