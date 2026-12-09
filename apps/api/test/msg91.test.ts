@@ -10,6 +10,9 @@ function fakeSupabase(
     profile?: { id: string; email: string | null } | null;
     /** How profiles.phone is stored; Supabase Auth writes it without '+'. */
     storedPhone?: string;
+    /** The auth user's own email/phone (defaults: the profile's email, the verified phone). */
+    authEmail?: string | null;
+    authPhone?: string;
   } = {}
 ) {
   const profile = opts.profile === undefined ? { id: 'u1', email: 'real@x.in' } : opts.profile;
@@ -22,6 +25,16 @@ function fakeSupabase(
           calls.created = a;
           return opts.createError ? { data: null, error: { message: 'exists' } } : { data: {}, error: null };
         },
+        getUserById: async (id: string) => ({
+          data: {
+            user: {
+              id,
+              email: opts.authEmail !== undefined ? opts.authEmail : profile?.email ?? null,
+              phone: opts.authPhone ?? '919876543210',
+            },
+          },
+          error: null,
+        }),
         updateUserById: async (id: string, a: any) => {
           calls.updated = { id, ...a };
           return { data: {}, error: null };
@@ -109,6 +122,28 @@ test('MSG91 OTP verification', async (t) => {
       assert.equal(res.statusCode, 200, `stored as ${storedPhone}`);
       assert.equal(calls.link.email, 'real@x.in');
     }
+  });
+
+  await t.test('link uses the auth email, never the client-editable profiles.email', async () => {
+    mockMsg91({ type: 'success', message: '919876543210' });
+    const { client, calls } = fakeSupabase({
+      createError: true,
+      profile: { id: 'u1', email: '919999999999@phone.atarashi.invalid' },
+      authEmail: '919876543210@phone.atarashi.invalid',
+    });
+    const app = buildApp({ store: new MemoryStore(), supabase: client });
+    const res = await post(app, { accessToken: 'x'.repeat(20) });
+    assert.equal(res.statusCode, 200);
+    assert.equal(calls.link.email, '919876543210@phone.atarashi.invalid');
+  });
+
+  await t.test('profile whose auth user has a different phone is refused', async () => {
+    mockMsg91({ type: 'success', message: '919876543210' });
+    const { client, calls } = fakeSupabase({ createError: true, authPhone: '919111111111' });
+    const app = buildApp({ store: new MemoryStore(), supabase: client });
+    const res = await post(app, { accessToken: 'x'.repeat(20) });
+    assert.equal(res.statusCode, 500);
+    assert.equal(calls.link, undefined);
   });
 
   await t.test('legacy phone-only user: placeholder email is attached, no duplicate account', async () => {

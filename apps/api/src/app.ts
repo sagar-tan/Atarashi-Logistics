@@ -11,10 +11,22 @@ import { userRoutes } from './routes/user.js';
 import { msg91Routes } from './routes/msg91.js';
 import { driverVerificationRoutes } from './routes/driver-verification.js';
 import { adminRoutes } from './routes/admin.js';
-import { moveRoutes } from './routes/moves.js';
-import { adminMoveRoutes } from './routes/admin-moves.js';
-import { MemoryMoveRepo, SupabaseMoveRepo, type MoveRepo } from './store/moves.js';
+import { adminBookingRoutes } from './routes/admin-bookings.js';
+import { MemoryBookingRepo, SupabaseBookingRepo, type BookingRepo } from './store/bookings.js';
 import { legalRoutes } from './routes/legal.js';
+import { bookingPaymentRoutes } from './routes/booking-payments.js';
+import { adminPayoutRoutes } from './routes/admin-payouts.js';
+import { RazorpayGateway, type PaymentGateway } from './lib/razorpay.js';
+import {
+  LOCAL_COMMISSION_BPS,
+  MemoryCommissionRates,
+  SupabaseCommissionRates,
+  type CommissionRates,
+} from './lib/commission.js';
+import { MemoryBookingPaymentRepo, SupabaseBookingPaymentRepo, type BookingPaymentRepo } from './store/booking-payments.js';
+import { pushTokenRoutes } from './routes/push-tokens.js';
+import { MemoryPushTokenRepo, SupabasePushTokenRepo, type PushTokenRepo } from './store/push-tokens.js';
+import { ExpoPushSender, Notifier, type PushSender } from './lib/push.js';
 import { MemoryStore, defaultStore } from './store/memory-store.js';
 import {
   MemoryDocumentStorage,
@@ -45,8 +57,18 @@ declare module 'fastify' {
     supabase: SupabaseClient | null;
     verifications: DriverVerificationRepo;
     documents: DocumentStorage;
-    /** Packers & Movers requests: Supabase in production, memory in tests/local without a key. */
-    moves: MoveRepo;
+    /** Parcel bookings and driver status: Supabase in production, memory in tests. */
+    bookings: BookingRepo;
+    /** Razorpay orders, wallet payments and refunds for bookings; driver payouts. */
+    bookingPayments: BookingPaymentRepo;
+    /** Razorpay (orders, refunds). Injectable so tests never touch the network. */
+    payments: PaymentGateway;
+    /** Platform commission rates (vehicle_pricing). */
+    commission: CommissionRates;
+    /** Expo push tokens per user and app. */
+    pushTokens: PushTokenRepo;
+    /** Sends booking pushes in the background; `await app.notifier.idle()` to wait for them. */
+    notifier: Notifier;
     config: ApiConfig;
     /** Current time in ms. Injectable so expiry and cooldown rules can be tested. */
     now: () => number;
@@ -64,7 +86,13 @@ export interface AppOptions extends FastifyServerOptions {
   supabase?: SupabaseClient | null;
   verifications?: DriverVerificationRepo;
   documents?: DocumentStorage;
-  moves?: MoveRepo;
+  bookings?: BookingRepo;
+  bookingPayments?: BookingPaymentRepo;
+  payments?: PaymentGateway;
+  commission?: CommissionRates;
+  pushTokens?: PushTokenRepo;
+  /** Defaults to the Expo push service. Tests pass a fake. */
+  pushSender?: PushSender;
   config?: Partial<ApiConfig>;
   now?: () => number;
   /**
@@ -103,7 +131,12 @@ export function buildApp(opts: AppOptions = {}) {
     supabase: _ignoredSupabase,
     verifications: injectedVerifications,
     documents: injectedDocuments,
-    moves: injectedMoves,
+    bookings: injectedBookings,
+    bookingPayments: injectedBookingPayments,
+    payments: injectedPayments,
+    commission: injectedCommission,
+    pushTokens: injectedPushTokens,
+    pushSender: injectedPushSender,
     config: configOverrides,
     now = Date.now,
     ...fastifyOpts
@@ -128,6 +161,12 @@ export function buildApp(opts: AppOptions = {}) {
       : supabaseUrl && supabaseKey
       ? createClient(supabaseUrl, supabaseKey)
       : null;
+
+  // A production server without its database would take real bookings into memory and lose them on the
+  // next restart. Refuse to start instead.
+  if (process.env.NODE_ENV === 'production' && !supabaseClient && opts.supabase === undefined) {
+    throw new Error('SUPABASE_URL and SUPABASE_SECRET_KEY must be set in production');
+  }
 
   // Browser clients (the admin console) send an Authorization header, which triggers a CORS preflight.
   // Only listed origins are allowed. The mobile apps send no Origin header and are unaffected.
@@ -156,10 +195,32 @@ export function buildApp(opts: AppOptions = {}) {
     injectedDocuments ?? (supabaseClient ? new SupabaseDocumentStorage(supabaseClient) : new MemoryDocumentStorage())
   );
 
+  const bookingRepo: BookingRepo =
+    injectedBookings ?? (supabaseClient ? new SupabaseBookingRepo(supabaseClient) : new MemoryBookingRepo());
+  app.decorate('bookings', bookingRepo);
   app.decorate(
-    'moves',
-    injectedMoves ?? (supabaseClient ? new SupabaseMoveRepo(supabaseClient) : new MemoryMoveRepo(store))
+    'bookingPayments',
+    injectedBookingPayments ??
+      (supabaseClient ? new SupabaseBookingPaymentRepo(supabaseClient) : new MemoryBookingPaymentRepo(store, bookingRepo))
   );
+  app.decorate('payments', injectedPayments ?? new RazorpayGateway());
+  app.decorate(
+    'commission',
+    injectedCommission ??
+      (supabaseClient ? new SupabaseCommissionRates(supabaseClient) : new MemoryCommissionRates(LOCAL_COMMISSION_BPS))
+  );
+
+  const pushTokens =
+    injectedPushTokens ?? (supabaseClient ? new SupabasePushTokenRepo(supabaseClient) : new MemoryPushTokenRepo());
+  app.decorate('pushTokens', pushTokens);
+  app.decorate(
+    'notifier',
+    new Notifier(pushTokens, injectedPushSender ?? new ExpoPushSender(process.env.EXPO_ACCESS_TOKEN || null), app.log)
+  );
+  // Let queued pushes finish before the process exits.
+  app.addHook('onClose', async () => {
+    await app.notifier.idle();
+  });
 
   // Fastify onRequest auth preHandler hook
   app.addHook('onRequest', async (request, reply) => {
@@ -272,9 +333,11 @@ export function buildApp(opts: AppOptions = {}) {
   app.register(msg91Routes);
   app.register(driverVerificationRoutes);
   app.register(adminRoutes);
-  app.register(moveRoutes);
-  app.register(adminMoveRoutes);
+  app.register(adminBookingRoutes);
   app.register(legalRoutes);
+  app.register(bookingPaymentRoutes);
+  app.register(adminPayoutRoutes);
+  app.register(pushTokenRoutes);
 
   return app;
 }

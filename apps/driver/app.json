@@ -12,11 +12,6 @@
     },
     "android": {
       "package": "com.atarashi.driver",
-      "config": {
-        "googleMaps": {
-          "apiKey": "AIzaSyBR9AAM_0obBJGPKnS6KipiZ-_IM8VXfWU"
-        }
-      },
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -58,6 +53,24 @@
           "photosPermission": "Atarashi Driver needs your photos to upload your Aadhaar card for verification.",
           "cameraPermission": "Atarashi Driver needs the camera to photograph your Aadhaar card for verification.",
           "microphonePermission": false
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Atarashi Driver uses your location while you are online to show you delivery jobs near you and to share your position with the customer during a delivery.",
+          "locationAlwaysAndWhenInUsePermission": "Atarashi Driver uses your location while you are online, including when the app is closed or not in use, to offer you delivery jobs near you and to show the customer where their parcel is during a delivery. Sharing stops when you go offline.",
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true,
+          "isIosBackgroundLocationEnabled": true
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/android-icon-monochrome.png",
+          "color": "#111813",
+          "defaultChannel": "bookings"
         }
       ]
     ],

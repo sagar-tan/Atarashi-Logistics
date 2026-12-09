@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PROHIBITED_ITEMS_POLICY_VERSION } from '@atarashi/domain';
 import { buildApp } from '../src/app.js';
-import { MemoryStore } from '../src/store/memory-store.js';
+import { MemoryBookingRepo } from '../src/store/bookings.js';
 
 const base = {
   pickup: { coordinates: { latitude: 28.47, longitude: 77.5 }, address: 'Pari Chowk', unit: 'Shop 4, ground floor' },
@@ -17,8 +17,10 @@ const base = {
 };
 
 test('POST /v1/bookings: item details, notes, units and the prohibited-items confirmation', async (t) => {
-  const store = new MemoryStore();
-  const app = buildApp({ store, logger: false, allowTestTokens: true });
+  const store = new MemoryBookingRepo();
+  const app = buildApp({ bookings: store, logger: false, allowTestTokens: true });
+  const consentEvents = (id: string) =>
+    store.events.filter((e) => e.booking_id === id && e.event_type === 'prohibited_items_accepted');
   t.after(() => app.close());
   const headers = { authorization: 'Bearer test-jwt-cust-a' };
 
@@ -82,7 +84,7 @@ test('POST /v1/bookings: item details, notes, units and the prohibited-items con
     assert.equal(b.parcel_size, 'medium'); // from the band, not the client's 'small'
     assert.equal(b.weight_kg, 20);
 
-    const events = store.listBookingEvents(b.id);
+    const events = consentEvents(b.id);
     assert.equal(events.length, 1);
     assert.equal(events[0].event_type, 'prohibited_items_accepted');
     assert.equal(events[0].actor_id, 'cust-a');
@@ -97,8 +99,8 @@ test('POST /v1/bookings: item details, notes, units and the prohibited-items con
       payload: { ...base, prohibited_items_accepted: true, prohibited_items_policy_version: '2027-01-01' },
     });
     assert.equal(res.statusCode, 201);
-    const [event] = store.listBookingEvents(res.json().id);
+    const [event] = consentEvents(res.json().id);
     assert.equal(event.details.policy_version, '2027-01-01');
-    assert.equal(res.json().weight_kg, null);
+    assert.equal(res.json().weight_kg, 5); // default for a small parcel without item details
   });
 });

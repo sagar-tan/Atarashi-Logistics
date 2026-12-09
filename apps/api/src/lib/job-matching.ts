@@ -8,7 +8,7 @@
  */
 import type { Coordinates, VehicleType } from '@atarashi/domain';
 import { calculateHaversineDistanceKm } from './geo.js';
-import type { BookingRecord, DriverStatusRecord } from '../store/memory-store.js';
+import type { BookingRecord, DriverStatusRecord } from '../store/bookings.js';
 
 export type Ineligible =
   | { reason: 'Offline'; message: string }
@@ -16,7 +16,7 @@ export type Ineligible =
   | { reason: 'NoVehicle'; message: string };
 
 export function driverDispatchLocation(
-  status: DriverStatusRecord | undefined,
+  status: DriverStatusRecord | null | undefined,
   maxAgeSeconds: number,
   now: number
 ): { ok: true; location: Coordinates } | ({ ok: false } & Ineligible) {

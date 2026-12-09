@@ -27,18 +27,25 @@ export class ApiError extends Error {
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;
-  const res = await fetch(`${BASE_URL}${path}`, {
-    ...init,
-    headers: {
-      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...init.headers,
-    },
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${BASE_URL}${path}`, {
+      ...init,
+      headers: {
+        ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...init.headers,
+      },
+    });
+  } catch {
+    throw new ApiError(0, 'No internet connection. Check your network and try again.', 'Offline');
+  }
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
+    // Two error shapes: {error: CODE, message} and {error: message, code}.
     const message = body.message ?? body.error ?? `Request failed (${res.status})`;
-    throw new ApiError(res.status, message, body.error);
+    const code = body.code ?? (body.message ? body.error : undefined);
+    throw new ApiError(res.status, message, code);
   }
   return body as T;
 }
@@ -77,8 +84,73 @@ export interface VerificationSubmission {
 
 export interface DriverEarningsResult {
   trips_count: number;
+  /** Gross fares of today's completed trips (IST). */
   earnings_paise: number;
   currency: 'INR';
+  since: string;
+}
+
+export interface Stop {
+  coordinates: Coordinates;
+  address: string;
+  unit?: string;
+}
+
+export interface ItemSummary {
+  goods_type: string;
+  value_band: string;
+  weight_band: string;
+  upright: boolean;
+  fragile: boolean;
+}
+
+/** A pending job card: no names or phone numbers until the driver accepts. */
+export interface DriverJob {
+  id: string;
+  vehicle_type: VehicleType;
+  parcel_size: string;
+  weight_kg: number;
+  item: ItemSummary | null;
+  payment_method: 'cash' | 'online' | 'wallet';
+  pickup: Stop;
+  dropoff: Stop;
+  distance_km: number;
+  duration_mins: number;
+  fare_paise: number;
+  created_at: string;
+  pickup_distance_km: number;
+  pickup_road_distance_km: number | null;
+  pickup_eta_mins: number | null;
+}
+
+/** The driver's accepted job. Never contains the pickup or delivery codes. */
+export interface DriverBooking {
+  id: string;
+  status: BookingStatus;
+  vehicle_type: VehicleType;
+  pickup: Stop;
+  dropoff: Stop;
+  sender_name: string;
+  sender_phone: string;
+  recipient_name: string;
+  recipient_phone: string;
+  payment_method: 'cash' | 'online' | 'wallet';
+  driver_notes?: string;
+  item?: ItemSummary;
+  weight_kg: number;
+  distance_km: number;
+  duration_mins: number;
+  fare_paise: number;
+  delivery_otp_expires_at: string | null;
+  created_at: string;
+  completed_at?: string;
+}
+
+export interface DeliveryOtpSent {
+  expires_at: string;
+  attempts_allowed: number;
+  resends_remaining: number;
+  resend_available_at: string;
 }
 
 export const driverApi = {
@@ -115,11 +187,29 @@ export const driverApi = {
       body: JSON.stringify({ is_online: isOnline, location, ...(heading != null ? { heading } : {}) }),
     }),
 
+  /** Saves this phone's Expo push token for the driver app. */
+  registerPushToken: (token: string, platform: 'android' | 'ios') =>
+    request<unknown>('/v1/push-tokens', { method: 'POST', body: JSON.stringify({ token, app: 'driver', platform }) }),
+
+  /** Forgets this phone's push token. Call before signing out (needs the session). */
+  unregisterPushToken: (token: string) =>
+    request<unknown>('/v1/push-tokens/unregister', { method: 'POST', body: JSON.stringify({ token }) }),
+
+  /** Pending jobs near the driver's last reported location. 409 when offline or the location is stale. */
+  getJobs: () => request<{ radius_km: number; jobs: DriverJob[] }>('/v1/driver/jobs'),
+
+  /** The job the driver is on, so the app resumes after a restart. */
+  getActive: () => request<{ booking: DriverBooking | null }>('/v1/driver/active'),
+
   acceptBooking: (bookingId: string) =>
-    request<unknown>(`/v1/driver/bookings/${encodeURIComponent(bookingId)}/accept`, { method: 'POST' }),
+    request<DriverBooking>(`/v1/driver/bookings/${encodeURIComponent(bookingId)}/accept`, { method: 'POST' }),
+
+  /** Sends the delivery OTP to the customer's app. The driver never receives the code. */
+  sendDeliveryOtp: (bookingId: string) =>
+    request<DeliveryOtpSent>(`/v1/driver/bookings/${encodeURIComponent(bookingId)}/delivery-otp`, { method: 'POST' }),
 
   transitionBooking: (bookingId: string, status: Exclude<BookingStatus, 'pending' | 'assigned' | 'timed_out'>, code?: string) =>
-    request<unknown>(`/v1/driver/bookings/${encodeURIComponent(bookingId)}/transition`, {
+    request<DriverBooking>(`/v1/driver/bookings/${encodeURIComponent(bookingId)}/transition`, {
       method: 'POST',
       body: JSON.stringify({ status, ...(code ? { code } : {}) }),
     }),

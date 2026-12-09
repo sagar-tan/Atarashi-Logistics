@@ -12,11 +12,6 @@
     },
     "android": {
       "package": "com.atarashi.customer",
-      "config": {
-        "googleMaps": {
-          "apiKey": "AIzaSyBR9AAM_0obBJGPKnS6KipiZ-_IM8VXfWU"
-        }
-      },
       "adaptiveIcon": {
         "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -65,7 +60,15 @@
           "contactsPermission": "Atarashi uses your contacts only when you tap \"Pick from contacts\", to fill the sender or receiver name and number."
         }
       ],
-      "./plugins/with-release-signing"
+      "./plugins/with-release-signing",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/android-icon-monochrome.png",
+          "color": "#111813",
+          "defaultChannel": "bookings"
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

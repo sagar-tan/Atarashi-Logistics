@@ -62,7 +62,7 @@ test('User Onboarding & Server-Side Registration Suite', async (t) => {
     assert.equal(body.profile.full_name, 'Rohit Verma');
   });
 
-  await t.test('POST /v1/user/onboarding-complete saves profile and activates ₹500 welcome credit', async () => {
+  await t.test('POST /v1/user/onboarding-complete saves profile, grants no unapproved credit, ignores body phone', async () => {
     const res = await app.inject({
       method: 'POST',
       url: '/v1/user/onboarding-complete',
@@ -83,13 +83,14 @@ test('User Onboarding & Server-Side Registration Suite', async (t) => {
     const body = res.json();
     assert.equal(body.status, 'success');
     assert.equal(body.onboarding_completed, true);
-    assert.equal(body.welcome_bonus_paise, 50000);
+    assert.equal(body.welcome_bonus_paise, undefined);
     assert.equal(body.profile.full_name, 'Aarav Patel');
     assert.equal(body.profile.city, 'Bengaluru');
+    // The phone is the verified login phone, never one typed into the form.
+    assert.notEqual(body.profile.phone, '+919999900000');
 
-    // Verify wallet ledger entry
-    const ledger = store.getWalletEntries('brand-new-customer');
-    assert.ok(ledger.some((e) => e.amount_paise === 50000 && e.entry_type === 'credit'));
+    // No money is credited without an approved promotion.
+    assert.deepEqual(store.getWalletEntries('brand-new-customer'), []);
   });
 
   await t.test('Subsequent GET /v1/user/onboarding-status returns completed: true and 0 steps', async () => {
@@ -106,7 +107,7 @@ test('User Onboarding & Server-Side Registration Suite', async (t) => {
     assert.equal(body.profile.full_name, 'Aarav Patel');
   });
 
-  await t.test('POST /v1/auth/check-phone returns registered: true after onboarding', async () => {
+  await t.test('POST /v1/auth/check-phone does not match a phone that was only typed into onboarding', async () => {
     const res = await app.inject({
       method: 'POST',
       url: '/v1/auth/check-phone',
@@ -114,8 +115,7 @@ test('User Onboarding & Server-Side Registration Suite', async (t) => {
     });
     assert.equal(res.statusCode, 200);
     const body = res.json();
-    assert.equal(body.registered, true);
-    assert.equal(body.onboarding_completed, true);
+    assert.equal(body.registered, false);
     assert.equal(body.name, undefined); // public endpoint must not leak the name
   });
 });

@@ -175,7 +175,8 @@ test('Gateway API Integration Suite', async (t) => {
         sender_phone: '+919876543210',
         recipient_name: 'Ananya Roy',
         recipient_phone: '+919876543211',
-        payment_method: 'wallet',
+        // Wallet and online payment have their own suite (booking-payments.test.ts).
+        payment_method: 'cash',
         prohibited_items_accepted: true,
       },
     });
@@ -304,7 +305,7 @@ test('Gateway API Integration Suite', async (t) => {
       url: `/v1/driver/bookings/${createdBookingId}/accept`,
       headers: otherDriverAuth,
     });
-    assert.equal(reAccept.statusCode, 400);
+    assert.equal(reAccept.statusCode, 409);
   });
 
   await t.test('A different driver cannot transition someone elses booking', async () => {
@@ -427,7 +428,7 @@ test('Gateway API Integration Suite', async (t) => {
         code: pickupOtp,
       },
     });
-    assert.equal(res.statusCode, 400);
+    assert.equal(res.statusCode, 409);
   });
 
   await t.test('GET /v1/driver/earnings calculates completed trips and earnings in paise', async () => {

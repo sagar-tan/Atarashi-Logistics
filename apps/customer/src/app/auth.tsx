@@ -569,7 +569,7 @@ export default function AuthScreen() {
                       <>
                         <Sparkles size={14} color="#0F172A" />
                         <Text style={styles.phoneStatusBadgeText}>
-                          New to Atarashi • Fast Onboarding & ₹500 Delivery Credit
+                          New to Atarashi • We'll set up your account
                         </Text>
                       </>
                     )}
