@@ -30,7 +30,8 @@ export function SiteFooter() {
           </div>
         </div>
         <div className="legal">
-          © {new Date().getFullYear()} {COMPANY.legalName}. Atarashi Logistics is operated by {COMPANY.legalName}.
+          © {new Date().getFullYear()} {COMPANY.legalName}. Atarashi Logistics is operated by {COMPANY.legalName}. GSTIN{' '}
+          {COMPANY.gstin}.
         </div>
       </div>
     </footer>

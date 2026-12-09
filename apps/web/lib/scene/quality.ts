@@ -10,6 +10,7 @@ export function detectQuality(): Quality {
   const dpr = window.devicePixelRatio || 1;
 
   if (nav.connection?.saveData || cores <= 4 || memory <= 2) return { tier: 'low', dpr: Math.min(dpr, 1), traffic: 6, antialias: false };
-  if (coarse || small) return { tier: 'mid', dpr: Math.min(dpr, 1.5), traffic: 12, antialias: false };
+  // Phones: canvas at DPR 1 (the skill's measured phone rule), lighter traffic.
+  if (coarse || small) return { tier: 'mid', dpr: Math.min(dpr, 1), traffic: 9, antialias: false };
   return { tier: 'high', dpr: Math.min(dpr, 1.75), traffic: 22, antialias: true };
 }

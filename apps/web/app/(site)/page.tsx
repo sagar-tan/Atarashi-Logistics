@@ -1,11 +1,15 @@
 import Link from 'next/link';
 import { RouteStory } from '@/components/home/RouteStory';
-import { VehicleIcon } from '@/components/home/VehicleIcon';
 import { InView } from '@/components/motion/InView';
 import { Magnetic } from '@/components/motion/Magnetic';
 import { Reveal } from '@/components/motion/Reveal';
-import { RollingNumber } from '@/components/motion/RollingNumber';
-import { CITIES, VEHICLES } from '@/lib/company';
+import { FareCards } from '@/components/home/FareCards';
+import { FaresRetry } from '@/components/home/FaresRetry';
+import { CITIES } from '@/lib/company';
+import { getSampleFares } from '@/lib/fares';
+
+// Fares come from the live pricing API; refresh them hourly.
+export const revalidate = 3600;
 
 const TRUST = [
   'Every driver submits Aadhaar, driving licence and vehicle registration, reviewed by Atarashi before their first job.',
@@ -15,34 +19,24 @@ const TRUST = [
   'Pay the driver in cash, pay online in the app, or use your Atarashi wallet.',
 ];
 
-export default function HomePage() {
+export default async function HomePage() {
+  const result = await getSampleFares();
+  const fares = result.ok ? result.fares : null;
   return (
     <>
-      <RouteStory cities={CITIES.join(' and ')} />
+      <RouteStory cities={CITIES.join(' and ')} fares={fares} />
 
-      <section className="section section-vehicles">
+      <section className="section section-vehicles" id="fares">
         <div className="container">
           <div className="section-head">
-            <span className="eyebrow">Four vehicle classes</span>
-            <Reveal as="h2">Pick the vehicle that fits</Reveal>
+            <span className="eyebrow">Fares</span>
+            <Reveal as="h2">Low fares, shown before you book.</Reveal>
             <Reveal as="p" by="lines" className="lead">
-              The app shows the exact fare for every vehicle on your route before you confirm.
+              These are live fares from the same pricing the app uses, for a sample trip in Greater Noida. The app shows the
+              exact fare for your route before you confirm.
             </Reveal>
           </div>
-          <InView className="vehicle-grid">
-            {VEHICLES.map((v, i) => (
-              <article className="vehicle-card rise" key={v.name} style={{ '--d': `${i * 90}ms` } as React.CSSProperties}>
-                <VehicleIcon index={i} />
-                <h3>{v.name}</h3>
-                <p className="vehicle-load">
-                  <span>Up to</span>
-                  <RollingNumber value={v.load.replace(/[^\d]/g, '')} className="load-num" />
-                  <span>kg</span>
-                </p>
-                <p>{v.use}</p>
-              </article>
-            ))}
-          </InView>
+          {fares ? <FareCards fares={fares} /> : <FaresRetry />}
         </div>
       </section>
 
@@ -51,16 +45,6 @@ export default function HomePage() {
           <div className="section-head sticky-head">
             <span className="eyebrow">Safety</span>
             <Reveal as="h2">Built to be trusted</Reveal>
-            <InView className="otp-visual rise" aria-hidden>
-              <small>Delivery OTP</small>
-              <span className="otp-boxes big">
-                <i />
-                <i />
-                <i />
-                <i />
-              </span>
-              <span className="otp-note">Only the receiver sees it</span>
-            </InView>
           </div>
           <InView as="ol" className="trust-list">
             <span className="thread draw-y" aria-hidden />

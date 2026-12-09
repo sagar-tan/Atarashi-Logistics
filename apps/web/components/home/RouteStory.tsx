@@ -4,6 +4,9 @@ import Link from 'next/link';
 import { useEffect, useRef } from 'react';
 import { Magnetic } from '@/components/motion/Magnetic';
 import { Reveal } from '@/components/motion/Reveal';
+import { PhoneReplay } from '@/components/home/PhoneReplay';
+import type { Fare } from '@/lib/fares';
+import { phaseAt } from '@/lib/scene/beats';
 
 const STEPS = [
   {
@@ -29,7 +32,7 @@ const STEPS = [
  * delivery while the steps scroll past on the left. Without WebGL (or with reduced motion) the
  * stage shows a still drawing and the steps read as a normal list.
  */
-export function RouteStory({ cities }: { cities: string }) {
+export function RouteStory({ cities, fares }: { cities: string; fares: Fare[] | null }) {
   const sectionRef = useRef<HTMLElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -39,7 +42,20 @@ export function RouteStory({ cities }: { cities: string }) {
     const canvas = canvasRef.current;
     const stage = stageRef.current;
     if (!section || !canvas || !stage) return;
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+    // The phone replay follows the story on every device, with or without the 3D scene.
+    let phase = '';
+    const onScroll = () => {
+      const r = section.getBoundingClientRect();
+      const ph = phaseAt(Math.min(1, Math.max(0, -r.top / Math.max(1, r.height - innerHeight))));
+      if (ph !== phase) {
+        phase = ph;
+        section.dataset.phase = ph;
+      }
+    };
+    onScroll();
+    addEventListener('scroll', onScroll, { passive: true });
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return () => removeEventListener('scroll', onScroll);
 
     let disposed = false;
     let cleanup = () => {};
@@ -58,9 +74,12 @@ export function RouteStory({ cities }: { cities: string }) {
       } catch {
         return; // No WebGL: the still drawing stays.
       }
+      const wide = matchMedia('(min-width: 861px)');
       const sizeTo = () => {
         const r = stage.getBoundingClientRect();
         engine.resize(r.width, r.height);
+        // On wide screens the phone floats over the right of the scene: keep the action left of it.
+        engine.setFocus(wide.matches ? 0.4 : 0.5);
       };
       sizeTo();
       const ro = new ResizeObserver(sizeTo);
@@ -84,46 +103,92 @@ export function RouteStory({ cities }: { cities: string }) {
       const io = new IntersectionObserver(([e]) => (visible = e.isIntersecting), { rootMargin: '10% 0px' });
       io.observe(section);
 
+      // Layout is measured on resize, never per frame: the loop only reads scrollY.
+      let top = 0;
+      let range = 1;
+      let centers: number[] = [];
+      let stageW = 1;
+      let stageH = 1;
+      const measure = () => {
+        const r = section.getBoundingClientRect();
+        top = r.top + scrollY;
+        range = Math.max(1, r.height - innerHeight);
+        centers = steps.map((s) => {
+          const b = s.getBoundingClientRect();
+          return b.top + scrollY + b.height / 2;
+        });
+        stageW = stage.clientWidth;
+        stageH = stage.clientHeight;
+      };
+      measure();
+      const ro2 = new ResizeObserver(measure);
+      ro2.observe(section);
+      addEventListener('resize', measure);
+
       engine.warmUp();
       stage.dataset.ready = 'true';
       section.dataset.live = 'true';
 
+      // Frame governor: if frames keep missing, lower the canvas resolution, then the frame rate.
+      // Ignores the first 5 s, hidden tabs and long gaps, and never steps back up.
+      let stride = quality.tier === 'low' ? 2 : 1;
+      let dpr = quality.dpr;
+      const born = performance.now();
+      let last = 0;
+      let winStart = born;
+      let frames = 0;
+      let missed = 0;
+      let badWindows = 0;
+
       let frame = 0;
       let active = -1;
       const loop = () => {
-        if (!visible || document.hidden || lost) return;
-        if (quality.tier === 'low' && frame++ % 2) return; // 30 fps on weak devices
-        const r = section.getBoundingClientRect();
-        const p = Math.min(1, Math.max(0, -r.top / Math.max(1, r.height - innerHeight)));
+        if (!visible || document.hidden || lost) {
+          last = 0;
+          return;
+        }
+        const now = performance.now();
+        if (last && now - born > 5000 && now - last < 1000) {
+          frames++;
+          if (now - last > 28) missed++;
+        }
+        last = now;
+        if (now - winStart > 2000) {
+          badWindows = frames > 20 && missed / frames > 0.2 ? badWindows + 1 : 0;
+          frames = missed = 0;
+          winStart = now;
+          if (badWindows >= 3) {
+            badWindows = 0;
+            if (dpr > 1) {
+              dpr = 1;
+              engine.setPixelRatio(1);
+            } else if (stride === 1) stride = 2;
+          }
+        }
+        if (stride > 1 && frame++ % stride) return;
+
+        const y = scrollY;
+        const p = Math.min(1, Math.max(0, (y - top) / range));
         engine.setProgress(p);
-        engine.render(performance.now());
+        engine.render(now);
 
         // Highlight the step whose block is nearest the middle of the screen.
+        const mid = y + innerHeight / 2;
         let best = 0;
-        let bestDist = Infinity;
-        steps.forEach((s, i) => {
-          const b = s.getBoundingClientRect();
-          const d = Math.abs(b.top + b.height / 2 - innerHeight / 2);
-          if (d < bestDist) {
-            bestDist = d;
-            best = i;
-          }
-        });
+        for (let k = 1; k < centers.length; k++) if (Math.abs(centers[k] - mid) < Math.abs(centers[best] - mid)) best = k;
         if (best !== active) {
           active = best;
-          steps.forEach((s, i) => (s.dataset.active = i === best ? 'true' : 'false'));
+          steps.forEach((st, k) => (st.dataset.active = k === best ? 'true' : 'false'));
           section.dataset.step = String(best);
         }
 
         // HTML labels follow their 3D points; written straight to style to skip React.
         const a = engine.anchors();
-        const w = stage.clientWidth;
-        const h = stage.clientHeight;
         for (const tag of tags) {
           const pt = a[tag.dataset.anchor as keyof typeof a];
           if (!pt) continue;
-          tag.style.transform = `translate3d(${(pt.x * w).toFixed(1)}px, ${(pt.y * h).toFixed(1)}px, 0)`;
-          tag.dataset.visible = pt.visible ? 'true' : 'false';
+          tag.style.transform = `translate3d(${(pt.x * stageW).toFixed(1)}px, ${(pt.y * stageH).toFixed(1)}px, 0)`;
+          if (tag.dataset.visible !== String(pt.visible)) tag.dataset.visible = String(pt.visible);
         }
       };
       gsap.ticker.add(loop);
@@ -132,6 +197,8 @@ export function RouteStory({ cities }: { cities: string }) {
         gsap.ticker.remove(loop);
         io.disconnect();
         ro.disconnect();
+        ro2.disconnect();
+        removeEventListener('resize', measure);
         canvas.removeEventListener('webglcontextlost', onLost);
         removeEventListener('pointermove', onPointer);
         engine.dispose();
@@ -147,12 +214,13 @@ export function RouteStory({ cities }: { cities: string }) {
 
     return () => {
       disposed = true;
+      removeEventListener('scroll', onScroll);
       cleanup();
     };
   }, []);
 
   return (
-    <section ref={sectionRef} className="story" data-step="0" data-live="false" aria-label="How a delivery works">
+    <section ref={sectionRef} className="story" data-step="0" data-phase="home" data-live="false" aria-label="How a delivery works">
       <div className="story-sticky">
         <div ref={stageRef} className="story-stage" data-ready="false">
           <StillRoute />
@@ -163,16 +231,8 @@ export function RouteStory({ cities }: { cities: string }) {
           <span className="pin-tag pin-tag-drop" data-anchor="drop" data-visible="false" aria-hidden>
             Drop-off
           </span>
-          <span className="otp-tag" data-anchor="vehicle" data-visible="false" aria-hidden>
-            <small>Pickup OTP</small>
-            <span className="otp-boxes">
-              <i />
-              <i />
-              <i />
-              <i />
-            </span>
-          </span>
         </div>
+        <PhoneReplay fares={fares} />
       </div>
 
       <div className="story-steps">
@@ -197,6 +257,13 @@ export function RouteStory({ cities }: { cities: string }) {
               </Link>
             </Magnetic>
           </div>
+          {fares?.[0] && (
+            <a className="price-chip" href="#fares">
+              <span>2 Wheeler, {fares[0].distance_km} km</span>
+              <b>₹{Math.round(fares[0].fare_paise / 100)}</b>
+              <small>Live fare</small>
+            </a>
+          )}
           <p className="note">The Atarashi customer app is being prepared for Google Play.</p>
           <span className="scroll-cue" aria-hidden>
             Scroll to follow a parcel
