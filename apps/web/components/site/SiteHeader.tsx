@@ -3,6 +3,7 @@ import Link from 'next/link';
 const LINKS = [
   { href: '/', label: 'Parcel delivery' },
   { href: '/drive-with-us', label: 'Drive with us' },
+  { href: '/about', label: 'About' },
   { href: '/contact', label: 'Contact' },
 ];
 
@@ -19,7 +20,7 @@ export function SiteHeader() {
           </span>
         </Link>
         <nav className="site-nav" aria-label="Main">
-          {LINKS.slice(0, 2).map((l) => (
+          {LINKS.slice(0, 3).map((l) => (
             <Link key={l.href} href={l.href}>
               {l.label}
             </Link>
