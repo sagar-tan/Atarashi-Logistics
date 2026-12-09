@@ -8,12 +8,10 @@
  * Upstream: mobile customer app. Downstream: lib/wallet-service.ts.
  */
 
-import crypto from 'node:crypto';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { z } from 'zod';
+import { PaymentProviderError, checkoutSignatureValid } from '../lib/razorpay.js';
 import {
-  PaymentProviderError,
-  createRazorpayOrder,
   getWallet,
   loadOrder,
   saveOrder,
@@ -60,15 +58,19 @@ export async function walletRoutes(app: FastifyInstance) {
       });
     }
 
-    const keyId = process.env.RAZORPAY_KEY_ID;
-    if (!keyId || !process.env.RAZORPAY_KEY_SECRET) {
+    const keyId = app.payments.keyId();
+    if (!keyId) {
       return reply.status(503).send({ error: 'Payments are not configured' });
     }
 
     const { amount_paise, currency } = parseResult.data;
     const userId = request.user!.id;
     try {
-      const rzp = await createRazorpayOrder(amount_paise, userId);
+      const rzp = await app.payments.createOrder({
+        amount_paise,
+        receipt: `w_${Date.now().toString(36)}_${userId.slice(0, 8)}`,
+        notes: { user_id: userId, purpose: 'wallet_topup' },
+      });
       await saveOrder(ctx(), {
         order_id: rzp.id,
         user_id: userId,
@@ -103,20 +105,10 @@ export async function walletRoutes(app: FastifyInstance) {
     }
 
     const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = parseResult.data;
-    const keySecret = process.env.RAZORPAY_KEY_SECRET;
-    if (!keySecret) {
+    if (!process.env.RAZORPAY_KEY_SECRET) {
       return reply.status(503).send({ error: 'Payments are not configured' });
     }
-
-    const expectedSignature = crypto
-      .createHmac('sha256', keySecret)
-      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
-      .digest('hex');
-    const expectedBuffer = Buffer.from(expectedSignature, 'utf8');
-    const signatureBuffer = Buffer.from(razorpay_signature, 'utf8');
-    const isValid =
-      expectedBuffer.length === signatureBuffer.length &&
-      crypto.timingSafeEqual(expectedBuffer, signatureBuffer);
+    const isValid = checkoutSignatureValid(razorpay_order_id, razorpay_payment_id, razorpay_signature);
 
     if (!isValid) {
       return reply.status(400).send({ verified: false, error: 'Invalid payment signature' });

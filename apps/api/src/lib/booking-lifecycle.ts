@@ -8,8 +8,10 @@
  */
 import type { BookingStatus, CreateBookingInput } from '@atarashi/domain';
 import type { DeliveryOtpConfig } from '../config.js';
+import { commissionPaise, type CommissionRates } from './commission.js';
 import {
   DriverBusyError,
+  isDispatchable,
   newBookingRecord,
   type BookingRecord,
   type BookingRepo,
@@ -31,6 +33,11 @@ export interface LifecycleResult {
 export interface OtpContext {
   otp: DeliveryOtpConfig;
   now: number;
+}
+
+export interface TripContext extends OtpContext {
+  /** Platform commission rates; snapshotted onto the booking when it completes. */
+  commission: CommissionRates;
 }
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -67,10 +74,14 @@ export async function acceptBooking(repo: BookingRepo, id: string, driverId: str
   if (active && active.id !== id) {
     return fail(409, 'Finish your current delivery before accepting another.', 'DriverBusy');
   }
+  const current = await repo.get(id);
+  if (!current) return fail(404, 'Booking not found');
+  // An online or wallet booking is not a job until it is paid.
+  if (!isDispatchable(current)) return fail(409, 'This job was already taken or cancelled.', 'NotAvailable');
   try {
     const booking = await repo.update(
       id,
-      { status: 'pending' },
+      { status: 'pending', payment_status: current.payment_status },
       { status: 'assigned', driver_id: driverId, accepted_at: iso(now) },
       iso(now),
       { actor_id: driverId, event_type: 'accepted', from_status: 'pending', to_status: 'assigned' }
@@ -93,7 +104,7 @@ export async function driverTransition(
   target: 'picked_up' | 'in_transit' | 'completed' | 'cancelled',
   code: string | undefined,
   driverId: string,
-  ctx: OtpContext
+  ctx: TripContext
 ): Promise<LifecycleResult> {
   const booking = await repo.get(id);
   // Only the assigned driver may move a booking; anyone else gets 404 so ids cannot be probed.
@@ -150,7 +161,15 @@ export async function driverTransition(
     const http = OTP_ERROR_HTTP[check.error];
     return { success: false, code: check.error, error: http.message, attempts_remaining: check.attempts_remaining, statusCode: http.status };
   }
-  const done = await step('in_transit', 'completed', { completed_at: nowIso });
+  // Snapshot the commission so a later rate change never rewrites what this trip earned.
+  const bps = await ctx.commission.basisPoints(booking.vehicle_type);
+  const done = await step('in_transit', 'completed', {
+    completed_at: nowIso,
+    commission_bps: bps,
+    commission_paise: commissionPaise(booking.fare_paise, bps),
+    // Cash is collected by the driver at the drop-off.
+    ...(booking.payment_method === 'cash' ? { payment_status: 'paid' as const, payment_confirmed_at: nowIso } : {}),
+  });
   return done ? { success: true, booking: done, statusCode: 200 } : raced();
 }
 
@@ -223,15 +242,21 @@ export function istMidnight(now: number): number {
 }
 
 /**
- * Today's completed trips (IST day). Gross fares: commission is not deducted until the pay model is
- * decided and stored in vehicle_pricing (admin-editable), never hard-coded here.
+ * Today's completed trips (IST day). `earnings_paise` is what the driver keeps: fares minus the platform
+ * commission snapshotted on each trip. Cash collected is shown separately because part of it is owed back.
  */
 export async function driverEarningsToday(repo: BookingRepo, driverId: string, now: number) {
   const since = istMidnight(now);
   const trips = await repo.completedByDriverSince(driverId, iso(since));
+  const gross = trips.reduce((sum, t) => sum + t.fare_paise, 0);
+  // Every completed trip has a commission snapshot (DB constraint bookings_completed_has_commission).
+  const commission = trips.reduce((sum, t) => sum + (t.commission_paise ?? 0), 0);
   return {
     trips_count: trips.length,
-    earnings_paise: trips.reduce((sum, t) => sum + t.fare_paise, 0),
+    earnings_paise: gross - commission,
+    gross_fares_paise: gross,
+    commission_paise: commission,
+    cash_collected_paise: trips.filter((t) => t.payment_method === 'cash').reduce((sum, t) => sum + t.fare_paise, 0),
     currency: 'INR' as const,
     since: iso(since),
   };

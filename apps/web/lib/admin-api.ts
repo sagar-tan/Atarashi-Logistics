@@ -59,6 +59,10 @@ export interface AdminBooking {
   recipient_name: string;
   recipient_phone: string;
   payment_method: 'cash' | 'online' | 'wallet';
+  payment_status: 'pending' | 'authorized' | 'paid' | 'failed' | 'refunded';
+  /** Platform commission, set when the booking completes. */
+  commission_bps?: number;
+  commission_paise?: number;
   driver_notes?: string;
   distance_km: number;
   fare_paise: number;
@@ -67,6 +71,45 @@ export interface AdminBooking {
   accepted_at?: string;
   completed_at?: string;
   cancelled_at?: string;
+}
+
+export interface CancelRefund {
+  refunded_paise: number;
+  /** Razorpay did not accept the refund; retry from the booking. */
+  failed: boolean;
+}
+
+/** What one driver is owed. Positive balance: Atarashi owes the driver; negative: the driver owes Atarashi. */
+export interface DriverPayoutRow {
+  driver_id: string;
+  driver_name: string | null;
+  vehicle_registration_number: string | null;
+  trips_count: number;
+  gross_fares_paise: number;
+  cash_collected_paise: number;
+  online_fares_paise: number;
+  commission_paise: number;
+  net_earnings_paise: number;
+  settled_paise: number;
+  balance_paise: number;
+  last_settled_at: string | null;
+}
+
+export interface DriverPayoutRecord {
+  id: string;
+  driver_id: string;
+  driver_name: string | null;
+  amount_paise: number;
+  balance_before_paise: number;
+  reference: string | null;
+  settled_by: string | null;
+  created_at: string;
+}
+
+export interface PayoutSummary {
+  items: DriverPayoutRow[];
+  totals: { owed_to_drivers_paise: number; owed_by_drivers_paise: number; commission_paise: number };
+  recent_payouts: DriverPayoutRecord[];
 }
 
 export interface AdminOverview {
@@ -185,10 +228,31 @@ export const adminApi = {
       `/v1/admin/bookings?status=${encodeURIComponent(status)}${before ? `&before=${encodeURIComponent(before)}` : ''}`
     ),
   cancelBooking: (id: string, reason: string) =>
-    request<AdminBooking>(`/v1/admin/bookings/${encodeURIComponent(id)}/cancel`, {
+    request<AdminBooking & { refund: CancelRefund }>(`/v1/admin/bookings/${encodeURIComponent(id)}/cancel`, {
       method: 'POST',
       body: JSON.stringify({ reason }),
     }),
+  /** Retries the refund of a cancelled booking (Razorpay, or back to the wallet). */
+  retryRefund: (id: string) =>
+    request<AdminBooking & { refund: CancelRefund }>(`/v1/admin/bookings/${encodeURIComponent(id)}/refund`, {
+      method: 'POST',
+      body: '{}',
+    }),
+
+  payouts: () => request<PayoutSummary>('/v1/admin/payouts'),
+  /** Records that the driver's whole current balance was settled outside the system. */
+  settlePayout: (driverId: string, expectedBalancePaise: number, reference: string, idempotencyKey: string) =>
+    request<{ result: 'ok'; payout_id: string; amount_paise: number; repeated: boolean }>(
+      `/v1/admin/payouts/${encodeURIComponent(driverId)}/settle`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          expected_balance_paise: expectedBalancePaise,
+          reference: reference.trim() || undefined,
+          idempotency_key: idempotencyKey,
+        }),
+      }
+    ),
 
   listVerifications: (status: VerificationStatus) =>
     request<{ review_sla_hours: number; items: VerificationRow[] }>(

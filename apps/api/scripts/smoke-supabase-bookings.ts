@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { createClient } from '@supabase/supabase-js';
 import { SupabaseBookingRepo } from '../src/store/bookings.js';
+import { SupabaseCommissionRates } from '../src/lib/commission.js';
 import { acceptBooking, createBooking, customerCancel, driverTransition, sendDeliveryOtp } from '../src/lib/booking-lifecycle.js';
 
 const [customerId, driverId] = process.argv.slice(2);
@@ -46,7 +47,9 @@ async function main() {
   assert.equal((await acceptBooking(repo, b.id, customerId, ++now)).statusCode, 409, 'second accept loses');
   assert.equal((await repo.activeForDriver(driverId))?.id, b.id);
 
-  const ctx = () => ({ otp, now: ++now });
+  // Completion snapshots the commission from vehicle_pricing.
+  const commission = new SupabaseCommissionRates(db);
+  const ctx = () => ({ otp, now: ++now, commission });
   assert.equal((await driverTransition(repo, b.id, 'picked_up', 'xxxx', driverId, ctx())).statusCode, 400);
   assert.equal((await driverTransition(repo, b.id, 'picked_up', b.pickup_otp, driverId, ctx())).statusCode, 200);
   assert.equal((await driverTransition(repo, b.id, 'in_transit', undefined, driverId, ctx())).statusCode, 200);

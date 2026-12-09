@@ -106,7 +106,13 @@ test('full delivery: book, accept, pickup OTP, transit, delivery OTP, complete',
 
   const earnings = await app.inject({ method: 'GET', url: '/v1/driver/earnings', headers: D1 });
   assert.equal(earnings.json().trips_count, 1);
-  assert.equal(earnings.json().earnings_paise, done.json().fare_paise);
+  // Net of the platform commission (local default 20%, snapshotted on the booking).
+  const fare = done.json().fare_paise as number;
+  assert.equal(done.json().commission_bps, 2000);
+  assert.equal(done.json().commission_paise, Math.round(fare * 0.2));
+  assert.equal(earnings.json().earnings_paise, fare - Math.round(fare * 0.2));
+  assert.equal(earnings.json().gross_fares_paise, fare);
+  assert.equal(earnings.json().cash_collected_paise, fare);
   assert.equal((await online(app, D1, false)).statusCode, 200);
 });
 

@@ -17,6 +17,16 @@ import { adminBookingRoutes } from './routes/admin-bookings.js';
 import { MemoryMoveRepo, SupabaseMoveRepo, type MoveRepo } from './store/moves.js';
 import { MemoryBookingRepo, SupabaseBookingRepo, type BookingRepo } from './store/bookings.js';
 import { legalRoutes } from './routes/legal.js';
+import { bookingPaymentRoutes } from './routes/booking-payments.js';
+import { adminPayoutRoutes } from './routes/admin-payouts.js';
+import { RazorpayGateway, type PaymentGateway } from './lib/razorpay.js';
+import {
+  LOCAL_COMMISSION_BPS,
+  MemoryCommissionRates,
+  SupabaseCommissionRates,
+  type CommissionRates,
+} from './lib/commission.js';
+import { MemoryBookingPaymentRepo, SupabaseBookingPaymentRepo, type BookingPaymentRepo } from './store/booking-payments.js';
 import { MemoryStore, defaultStore } from './store/memory-store.js';
 import {
   MemoryDocumentStorage,
@@ -51,6 +61,12 @@ declare module 'fastify' {
     moves: MoveRepo;
     /** Parcel bookings and driver status: Supabase in production, memory in tests. */
     bookings: BookingRepo;
+    /** Razorpay orders, wallet payments and refunds for bookings; driver payouts. */
+    bookingPayments: BookingPaymentRepo;
+    /** Razorpay (orders, refunds). Injectable so tests never touch the network. */
+    payments: PaymentGateway;
+    /** Platform commission rates (vehicle_pricing). */
+    commission: CommissionRates;
     config: ApiConfig;
     /** Current time in ms. Injectable so expiry and cooldown rules can be tested. */
     now: () => number;
@@ -70,6 +86,9 @@ export interface AppOptions extends FastifyServerOptions {
   documents?: DocumentStorage;
   moves?: MoveRepo;
   bookings?: BookingRepo;
+  bookingPayments?: BookingPaymentRepo;
+  payments?: PaymentGateway;
+  commission?: CommissionRates;
   config?: Partial<ApiConfig>;
   now?: () => number;
   /**
@@ -110,6 +129,9 @@ export function buildApp(opts: AppOptions = {}) {
     documents: injectedDocuments,
     moves: injectedMoves,
     bookings: injectedBookings,
+    bookingPayments: injectedBookingPayments,
+    payments: injectedPayments,
+    commission: injectedCommission,
     config: configOverrides,
     now = Date.now,
     ...fastifyOpts
@@ -173,9 +195,19 @@ export function buildApp(opts: AppOptions = {}) {
     injectedMoves ?? (supabaseClient ? new SupabaseMoveRepo(supabaseClient) : new MemoryMoveRepo(store))
   );
 
+  const bookingRepo: BookingRepo =
+    injectedBookings ?? (supabaseClient ? new SupabaseBookingRepo(supabaseClient) : new MemoryBookingRepo());
+  app.decorate('bookings', bookingRepo);
   app.decorate(
-    'bookings',
-    injectedBookings ?? (supabaseClient ? new SupabaseBookingRepo(supabaseClient) : new MemoryBookingRepo())
+    'bookingPayments',
+    injectedBookingPayments ??
+      (supabaseClient ? new SupabaseBookingPaymentRepo(supabaseClient) : new MemoryBookingPaymentRepo(store, bookingRepo))
+  );
+  app.decorate('payments', injectedPayments ?? new RazorpayGateway());
+  app.decorate(
+    'commission',
+    injectedCommission ??
+      (supabaseClient ? new SupabaseCommissionRates(supabaseClient) : new MemoryCommissionRates(LOCAL_COMMISSION_BPS))
   );
 
   // Fastify onRequest auth preHandler hook
@@ -293,6 +325,8 @@ export function buildApp(opts: AppOptions = {}) {
   app.register(adminMoveRoutes);
   app.register(adminBookingRoutes);
   app.register(legalRoutes);
+  app.register(bookingPaymentRoutes);
+  app.register(adminPayoutRoutes);
 
   return app;
 }

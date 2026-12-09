@@ -175,7 +175,8 @@ test('Gateway API Integration Suite', async (t) => {
         sender_phone: '+919876543210',
         recipient_name: 'Ananya Roy',
         recipient_phone: '+919876543211',
-        payment_method: 'wallet',
+        // Wallet and online payment have their own suite (booking-payments.test.ts).
+        payment_method: 'cash',
         prohibited_items_accepted: true,
       },
     });
