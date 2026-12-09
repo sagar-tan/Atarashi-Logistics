@@ -72,7 +72,7 @@ export default function HomePage() {
             <li>Pickup and delivery are confirmed with one-time codes that only you can see.</li>
             <li>Live driver location in the app from pickup to delivery.</li>
             <li>Cancel free of charge until the parcel is picked up.</li>
-            <li>Pay the driver in cash. Online payment for deliveries is coming.</li>
+            <li>Pay the driver in cash, pay online in the app, or use your Atarashi wallet.</li>
           </ul>
         </div>
       </section>

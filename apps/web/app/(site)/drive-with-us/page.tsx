@@ -42,7 +42,7 @@ export default function DriveWithUsPage() {
           <div className="grid steps">
             <div className="card">
               <h3>Go online</h3>
-              <p>Keep the app open while you are online so it can show you jobs near your location.</p>
+              <p>While you are online, the app shares your location so it can show you jobs near you, even when it is in the background. Go offline and tracking stops.</p>
             </div>
             <div className="card">
               <h3>Accept a job</h3>

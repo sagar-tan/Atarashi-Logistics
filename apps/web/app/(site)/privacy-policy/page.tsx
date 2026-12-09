@@ -4,7 +4,7 @@ import { COMPANY } from '@/lib/company';
 
 export const metadata: Metadata = { title: 'Privacy policy' };
 
-const LAST_UPDATED = '7 December 2026';
+const LAST_UPDATED = '9 December 2026';
 
 export default function PrivacyPolicyPage() {
   return (
@@ -48,7 +48,7 @@ export default function PrivacyPolicyPage() {
           </tr>
           <tr>
             <td>Payment confirmation from our payment provider</td>
-            <td>To credit wallet top-ups. We do not receive or store your card, UPI PIN or bank details.</td>
+            <td>To credit wallet top-ups and confirm online payments for bookings. We do not receive or store your card, UPI PIN or bank details.</td>
           </tr>
         </tbody>
       </table>
@@ -77,7 +77,7 @@ export default function PrivacyPolicyPage() {
             <td>To match you with jobs your vehicle can carry and to show customers which vehicle is coming.</td>
           </tr>
           <tr>
-            <td>Precise location, only while you are online or on a delivery with the app open</td>
+            <td>Precise location, including when the app is in the background, only while you are online or on a delivery. Tracking stops when you go offline.</td>
             <td>To show you jobs near you and to show the customer where their delivery is.</td>
           </tr>
           <tr>
@@ -99,7 +99,7 @@ export default function PrivacyPolicyPage() {
           <strong>Google Maps Platform</strong>: turns addresses into map locations and routes.
         </li>
         <li>
-          <strong>Razorpay</strong>: processes wallet top-up payments.
+          <strong>Razorpay</strong>: processes wallet top-ups and online payments for bookings.
         </li>
         <li>
           <strong>Drivers and customers on the same delivery</strong>: once a booking is accepted, the driver sees the sender
