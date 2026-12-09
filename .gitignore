@@ -14,6 +14,11 @@ apps/*/.expo/
 supabase/.temp/
 scratch/
 *.png
+# ...except images the apps and website ship with
+!apps/*/assets/**/*.png
+!apps/web/public/*.png
+!apps/web/app/*.png
+!design/**/*.png
 *.xml
 
 # Play release artifacts and signing keys (never commit)
