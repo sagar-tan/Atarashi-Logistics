@@ -94,3 +94,11 @@ button:disabled{opacity:.6;cursor:default}
 .payout-stats{grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:14px}
 .waiting.owed-by-driver{color:#a33b2f}
 .review-actions input{height:36px;border:1px solid #e5ebe5;border-radius:8px;padding:0 10px;font:400 12px var(--font-body)}
+
+.team-form{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
+.team-form label{display:grid;gap:5px;font-size:11px;font-weight:600;color:#3b5046}
+.team-form input:not([type=checkbox]),.team-form textarea{border:1px solid #e1e7e1;border-radius:8px;padding:9px 10px;font:400 13px var(--font-body);color:#193128}
+.team-form textarea{resize:vertical}
+.team-form .wide{grid-column:1/-1}
+.team-form label.check{display:flex;align-items:center;gap:8px;align-self:end;padding-bottom:9px}
+@media(max-width:700px){.team-form{grid-template-columns:1fr}.review-layout{grid-template-columns:1fr}}

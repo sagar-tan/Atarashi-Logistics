@@ -16,6 +16,7 @@ export function SiteFooter() {
             <strong>Company</strong>
             <Link href="/contact">Contact</Link>
             <Link href="/drive-with-us">Drive with us</Link>
+            <Link href="/about">About us</Link>
             <a href={COMPANY.groupSite}>{COMPANY.brand}</a>
           </div>
           <div>

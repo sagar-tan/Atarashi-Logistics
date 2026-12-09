@@ -9,6 +9,7 @@ const NAV = [
   { href: '/admin/bookings', icon: '↗', label: 'Bookings' },
   { href: '/admin/payouts', icon: '₹', label: 'Driver payouts' },
   { href: '/admin/drivers', icon: '⌖', label: 'Driver verification' },
+  { href: '/admin/team', icon: '☺', label: 'Website team' },
 ];
 
 export function AdminShell({ email, children }: { email: string; children: React.ReactNode }) {
