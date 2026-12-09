@@ -45,6 +45,7 @@ export default async function HomePage() {
           <div className="section-head sticky-head">
             <span className="eyebrow">Safety</span>
             <Reveal as="h2">Built to be trusted</Reveal>
+            <p className="trust-lead">Checks on the driver, the handover and the payment, on every booking.</p>
           </div>
           <InView as="ol" className="trust-list">
             <span className="thread draw-y" aria-hidden />

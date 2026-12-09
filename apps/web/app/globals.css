@@ -145,10 +145,11 @@ html.motion [data-in='true'] .odo-col { transform: translate3d(0, calc(var(--n) 
 .section-trust { background: var(--light); }
 .trust-layout { display: grid; grid-template-columns: 0.9fr 1.1fr; gap: 60px; align-items: start; }
 .sticky-head { position: sticky; top: calc(var(--header-h) + 40px); margin: 0; }
+.trust-lead { margin: 18px 0 0; max-width: 420px; color: var(--muted); font-size: 18px; line-height: 1.6; }
 .trust-list { list-style: none; margin: 0; padding: 6px 0 0; position: relative; display: grid; gap: 14px; }
-.thread { position: absolute; left: 15px; top: 18px; bottom: 18px; width: 2px; background: linear-gradient(var(--red), var(--amber)); border-radius: 2px; }
-.trust-list li { position: relative; padding: 20px 22px 20px 58px; background: #fff; border: 1px solid var(--line); border-radius: 20px; font-size: 17px; font-weight: 600; line-height: 1.5; }
-.trust-node { position: absolute; left: 8px; top: 26px; width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 3px solid var(--red); }
+.thread { position: absolute; left: 11px; top: 38px; bottom: 38px; width: 2px; background: linear-gradient(var(--red), var(--amber)); border-radius: 2px; }
+.trust-list li { position: relative; margin-left: 40px; padding: 20px 24px; background: #fff; border: 1px solid var(--line); border-radius: 20px; font-size: 17px; font-weight: 600; line-height: 1.5; }
+.trust-node { position: absolute; left: -36px; top: 50%; margin-top: -8px; width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 3px solid var(--red); }
 
 .section-band { padding-top: 40px; }
 .band { background: var(--ink); color: #fff; border-radius: 32px; padding: 56px; display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 24px; align-items: center; overflow: hidden; position: relative; }
