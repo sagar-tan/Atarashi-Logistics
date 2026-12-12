@@ -1,6 +1,7 @@
 // Registers the background location task at start-up, before any screen (the OS may start the app headless).
 import '@/lib/background-location';
 import { Stack, useRouter, useSegments } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 
@@ -45,6 +46,8 @@ function Gate() {
 export default function RootLayout() {
   return (
     <DriverAuthProvider>
+      {/* Light screens only: keep the clock and icons dark even when the phone is in dark mode. */}
+      <StatusBar style="dark" />
       <Gate />
     </DriverAuthProvider>
   );
