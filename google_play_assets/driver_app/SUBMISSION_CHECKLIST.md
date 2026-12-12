@@ -6,6 +6,8 @@ Package: `com.atarashi.driver` · Upload: `app-release.aab`, signed with the upl
 - [ ] Back up `%USERPROFILE%\.atarashi-keys\` (the `.jks` and the `.env` holding its password) to a password manager and an offline copy. Every future update must be signed with this upload key. If it is lost, Google can reset it, but that takes days.
 - [ ] Create a reviewer account that is an **approved driver** (see `metadata/app_access_and_rating.md`). The easiest option is email + password on the sign-in screen's Email tab: create the user in Supabase Auth, give it the `driver` role, submit its verification and approve it in `/admin`.
 
+- [ ] If you ever build with EAS (`eas build --profile production`), first upload this same `.jks` under EAS credentials for `com.atarashi.driver`. Otherwise EAS signs with a different key and Play rejects the upload. Or keep building locally with `build-driver.ps1`.
+
 ## 1. Create the app
 Play Console > Create app: name **Atarashi Driver**, default language English (India) – en-IN, App, Free. Accept the declarations.
 

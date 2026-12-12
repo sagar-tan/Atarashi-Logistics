@@ -10,6 +10,7 @@ Do you provide a way for users to request that their data is deleted?  YES (in a
 | Location > Precise location | Yes | No (see note) | Required while online | App functionality | Background only while online, after disclosure |
 | Location > Approximate location | Yes | No | Required while online | App functionality | Derived from the same fixes |
 | Personal info > Name | Yes | No (see note) | Required | App functionality, Account management | |
+| Personal info > Email address | Yes, only for drivers who sign in with email | No | Optional | Account management | Email/password sign-in option |
 | Personal info > Phone number | Yes | No (see note) | Required | Account management, App functionality | Sign-in by OTP (MSG91 processes it as a service provider) |
 | Personal info > Other info (Aadhaar last 4, licence number and expiry, vehicle registration) | Yes | No (see note) | Required | Account management, Fraud prevention, security and compliance | |
 | Photos and videos > Photos | Yes | No | Required | Account management, Fraud prevention | Aadhaar and driving licence photos for verification only |
@@ -17,7 +18,7 @@ Do you provide a way for users to request that their data is deleted?  YES (in a
 | App activity > Other actions (trips accepted, completed, released) | Yes | No | Required | App functionality | |
 | Device or other IDs (push token) | Yes | No | Optional (only if notifications are allowed) | App functionality | Expo push token |
 
-Not collected: email (unless the driver emails support), contacts, SMS, call logs, calendar, files, audio, health, web history, installed apps, advertising ID.
+Not collected: contacts, SMS, call logs, calendar, files, audio, health, web history, installed apps, advertising ID.
 No data is used for advertising or sold.
 
 Note on "Shared": the customer whose job the driver accepts sees the driver's name, phone, vehicle number and live location. Play does not count it as sharing when data is transferred because of a user-initiated action the user reasonably expects (here, the driver accepting that customer's job, after the disclosure). So answer "Shared: No" and describe this in the privacy policy, which already covers it.
