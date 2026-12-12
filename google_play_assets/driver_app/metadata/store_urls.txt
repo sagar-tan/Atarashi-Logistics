@@ -1,15 +1,12 @@
-# Atarashi Driver App - Mandatory Web Endpoints for Google Play Console
+# Atarashi Driver - URLs for Play Console (all live, checked 2026-12-12: HTTP 200)
 
-1. Privacy Policy URL:
-https://atarashi.in/driver-privacy
-(Must specifically detail background GPS tracking, device identifiers, and location sharing with customers).
+Privacy policy:            https://logistics.atarashiev.in/privacy-policy
+Account deletion (web):    https://logistics.atarashiev.in/account-deletion
+Website:                   https://logistics.atarashiev.in
+Driver sign-up info page:  https://logistics.atarashiev.in/drive-with-us
+Support email:             director@atarashiev.in
+Support phone:             +91 94668 74681
 
-2. Account Deletion URL (Mandatory):
-https://atarashi.in/driver-account-deletion
-(Web form allowing drivers to request account deregistration, profile deletion, and data removal).
-
-3. Support Email:
-driver-support@atarashi.in
-
-4. Developer Website:
-https://atarashi.in
+In-app deletion path (for the Data safety "account deletion" question):
+Account tab > Delete account > Request deletion. This opens an email to director@atarashiev.in with the
+driver's sign-in number filled in. Deletion is completed within 30 days, as the web page above says.

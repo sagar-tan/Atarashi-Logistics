@@ -613,7 +613,7 @@ export default function DriverHomeScreen() {
       <View style={styles.header}>
         <View style={styles.brand}>
           <View style={styles.logoTile}>
-            <Image source={require('../../assets/images/emblem.png')} style={styles.logo} contentFit="contain" />
+            <Image source={require('../../../assets/images/emblem.png')} style={styles.logo} contentFit="contain" />
           </View>
           <View>
             <Text style={styles.pretitle}>ATARASHI DRIVER</Text>

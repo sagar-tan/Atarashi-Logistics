@@ -1,0 +1,7 @@
+<en-IN>
+First release of Atarashi Driver.
+• Sign in with your mobile number and get verified with Aadhaar and driving licence.
+• Go online to see delivery jobs near you, and accept with one tap.
+• Pickup and delivery codes, navigation and calling built in.
+• Earnings, payouts, cash in hand and full trip history.
+</en-IN>

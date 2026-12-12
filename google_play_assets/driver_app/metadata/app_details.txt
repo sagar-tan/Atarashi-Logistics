@@ -1,60 +1,53 @@
-# Atarashi Driver App - Google Play Store Listing Metadata
-Package Name: com.atarashi.driver
+# Atarashi Driver - Google Play listing (com.atarashi.driver)
+# Every claim below is something the v1.0.0 app does. Do not add features the app does not have.
 
---------------------------------------------------------------------------------
-1. APP TITLE (Maximum 30 characters)
---------------------------------------------------------------------------------
-Atarashi Driver Partner App
+APP NAME (max 30)
+Atarashi Driver
 
---------------------------------------------------------------------------------
-2. SHORT DESCRIPTION (Maximum 80 characters)
---------------------------------------------------------------------------------
-Drive, deliver parcels, and earn daily with instant payouts and low commissions.
+SHORT DESCRIPTION (max 80)
+Deliver parcels near you in Greater Noida and Bhiwadi. See every trip and rupee.
 
---------------------------------------------------------------------------------
-3. FULL DESCRIPTION (Maximum 4,000 characters)
---------------------------------------------------------------------------------
-Partner with Atarashi and earn top income delivering parcels, goods, and freight in your city!
+FULL DESCRIPTION (max 4,000)
+Atarashi Driver is the partner app for Atarashi Logistics, a parcel delivery service by Atarashi EV Private Limited, now running in Greater Noida and Bhiwadi.
 
-Whether you own a Bike, an Auto/3-Wheeler, a Tata Ace, or a 4-Wheeler Pickup Truck, the Atarashi Driver app gives you flexible earning opportunities with complete freedom, transparent payouts, and steady daily delivery requests.
+GO ONLINE, GET JOBS NEARBY
+• One switch to go online or offline.
+• See delivery jobs whose pickup is within a few kilometres of you, with the fare, distance to pickup, trip distance, item details and whether it is cash or prepaid, before you accept.
+• Jobs appear on their own while you are online.
 
-WHY DRIVE WITH ATARASHI?
+DELIVER STEP BY STEP
+• Open the pickup and drop-off in Google Maps with one tap, and call the sender or receiver.
+• Confirm pickup with the 4-digit code from the sender, and delivery with the code the receiver reads to you. Customers know their parcel was handed over correctly.
+• Can't reach a pickup? Release the job and it goes back to other drivers.
 
-💰 Instant Daily Payouts & Highest Earnings
-• Get paid directly into your linked bank account via UPI with minimal withdrawal wait times.
-• Highly competitive per-kilometer and minimum base rates calculated down to the paise.
-• Zero arbitrary deductions. Transparent trip fare calculation before you accept any delivery.
+KNOW WHAT YOU EARN
+• Today's earnings and trips on the home screen.
+• Earnings for today, this week or this month: fares, commission, your net, cash collected, and a day-by-day list.
+• Your balance with Atarashi and every settlement, with its reference.
+• Cash you have collected from customers since your last settlement.
+• Full trip history with each trip's fare, commission and net.
 
-⚡ Flexible Working Hours
-• Be your own boss: Work part-time or full-time on your schedule.
-• Simple One-Tap Online/Offline toggle — switch on the app when you are ready to earn, and turn it off when you are done.
+VEHICLES
+2 wheeler, 3 wheeler, car and pickup truck. You get jobs for the vehicle you registered.
 
-📍 Smart Route Radar & Minimum Dry Runs
-• Advanced proximity dispatch algorithm assigns orders closest to your current location.
-• Built-in turn-by-turn map navigation with optimized polyline routes to save fuel and time.
-• Multi-stop support so you can pick up multiple consignments in the same geographic cluster.
+GETTING STARTED
+1. Sign in with your mobile number and a one-time code.
+2. Upload your Aadhaar and driving licence and add your vehicle details.
+3. Our team reviews your documents, usually within 2 hours. Once approved, go online.
 
-🛵 All Vehicle Categories Supported
-• 2-Wheeler (Bike / Scooter): Fast intra-city courier, food, documents, and lightweight parcel deliveries.
-• 3-Wheeler Cargo / Auto: Commercial boxes, wholesale consignments, and consumer electronics.
-• Trucks & Mini-Trucks (Tata Ace, Bolero Pickup, 8ft): Furniture, industrial freight, and shifting services.
+LOCATION
+While you are online, Atarashi Driver uses your location to offer you jobs near you and, during a delivery, to show the customer where their parcel is. If you allow it, this continues when the app is closed, with a notification on screen the whole time. It stops when you go offline or sign out.
 
-🔒 Simple & Safe Delivery Process
-• In-app caller mask ensures your personal contact number remains private.
-• Digital Proof of Delivery (POD) via photo capture and secure OTP confirmation.
-• Dedicated 24/7 driver partner support team to assist you during active deliveries.
+HELP
+Call or WhatsApp +91 94668 74681, or email director@atarashiev.in. Both are also in the app under Account.
 
-EASY 3-STEP ONBOARDING:
-1. Download the Atarashi Driver app and register with your mobile number.
-2. Upload basic documents (Driving License, Vehicle RC, Aadhaar/PAN, Bank/UPI details).
-3. Complete quick profile verification and start accepting orders to earn immediately!
+CATEGORY
+Business   (alternative: Auto & Vehicles)
 
-Join the Atarashi Logistics driver network today and drive your earnings higher!
+TAGS (choose in Console)
+Delivery, Driver, Courier
 
---------------------------------------------------------------------------------
-4. CATEGORY & TAGS
---------------------------------------------------------------------------------
-Category: Maps & Navigation / Business / Auto & Vehicles
-Tags: Driver, Delivery Partner, Courier Partner, Driver Job, Earn Money, Bike Delivery, Truck Driver
-Target Age: 18 and older
-Content Rating: Everyone (PEGI 3 / IARC)
+CONTACT DETAILS
+Email: director@atarashiev.in
+Phone: +91 94668 74681
+Website: https://logistics.atarashiev.in

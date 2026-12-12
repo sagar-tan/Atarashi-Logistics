@@ -1,41 +1,39 @@
-# Google Play Location Permission Declaration & Demo Video Guide
-App: Atarashi Driver Partner App (com.atarashi.driver)
+# Atarashi Driver - Background location declaration (Play Console > App content > Location permissions)
+# Matches the v1.0.0 app: src/components/background-location-disclosure.tsx and src/lib/background-location.ts.
+
+PERMISSIONS DECLARED
+ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION, ACCESS_BACKGROUND_LOCATION,
+FOREGROUND_SERVICE, FOREGROUND_SERVICE_LOCATION (expo-location foreground service)
 
 --------------------------------------------------------------------------------
-1. BACKGROUND LOCATION POLICY & DECLARATION
+Q1. What feature uses location in the background? (paste)
 --------------------------------------------------------------------------------
-Google Play strictly requires all apps using ACCESS_BACKGROUND_LOCATION to submit:
-1. Written business justification in the Play Console App Content questionnaire.
-2. A publicly accessible YouTube video demonstrating the feature in action.
-
-Failure to follow these steps precisely is the #1 cause of rejection for driver apps.
-
---------------------------------------------------------------------------------
-2. PLAY CONSOLE QUESTIONNAIRE ANSWERS
---------------------------------------------------------------------------------
-Q: Why does your app need access to location in the background?
-Answer:
-"Atarashi Driver connects on-demand delivery couriers and truck drivers with nearby parcel pickup orders. The app requires background location access for two core features:
-1. Dispatch Proximity Matching: Drivers keep their phones in pockets or mounts while waiting for nearby parcel dispatch requests. The app periodically pings background location so the dispatch engine can match the closest driver.
-2. Continuous In-Transit Live Tracking: Once a driver accepts an order and navigates to the customer using an external turn-by-turn navigation app (like Google Maps), the Atarashi Driver app runs in the background. It sends live GPS coordinates to the customer and dispatch center so the customer can track their high-value parcel delivery until completion."
-
-Q: Does your app feature a prominent in-app disclosure?
-Answer:
-"Yes. Before requesting the Android system ACCESS_BACKGROUND_LOCATION permission, Atarashi Driver displays a clear, prominent, non-dismissible modal stating:
-'Atarashi Driver collects location data to enable nearby dispatch requests and live order tracking for customers even when the app is closed or not in use.'"
+Atarashi Driver is the partner app for a parcel delivery service. While a driver has chosen to be online, the app shares the driver's location in the background for two features:
+1) Job matching: delivery jobs are offered only to online drivers whose pickup is within a few kilometres. Drivers usually keep the phone in a mount or pocket, or have Google Maps open, while waiting, so the position must keep updating when Atarashi Driver is not on screen.
+2) Live tracking: after a driver accepts a delivery, the customer who booked it sees the driver's position on their order screen until the parcel is delivered. Drivers navigate with Google Maps during the trip, so Atarashi Driver is in the background.
+Background location runs only while the driver is online. It stops when the driver goes offline or signs out, and a persistent notification ("You are online") is shown the whole time. Drivers who decline can still use the app with location only while it is open.
 
 --------------------------------------------------------------------------------
-3. DEMO VIDEO RECORDING SCRIPT (1-2 minutes)
+Q2. Prominent disclosure (shown before the system permission request)
 --------------------------------------------------------------------------------
-Record your Android screen (or emulator screen) showing:
-1. App launch on clean install.
-2. Prominent in-app disclosure dialog appearing on the screen with explicit wording:
-   "Atarashi Driver collects location data... even when the app is closed or not in use."
-3. User tapping "Allow" or "Continue", followed by the native Android runtime permission dialog ("Allow all the time").
-4. Driver toggling the switch to "ONLINE" on the home cockpit.
-5. Minimizing the Atarashi Driver app (pressing Home button) to send it to the background.
-6. Showing the persistent Foreground Service notification in the Android notification shade ("Atarashi Driver: Online - Searching for deliveries").
-7. Showing an incoming delivery notification received while the app is in the background.
-8. Re-opening the app and showing live GPS route navigation.
+Shown as a full-screen dialog the first time the driver taps "Go online", and again from Account > Location in the background. Exact text:
 
-Upload this recording to YouTube as "Unlisted" or "Public" and paste the link into Google Play Console > App Content > Location Permissions.
+  Title: Location while you are online
+  "Atarashi Driver collects your location data to find you delivery jobs and to show the customer where their parcel is, even when the app is closed or not in use, for as long as you are online."
+  • Jobs near you: we match you with pickups within a few kilometres of where you are.
+  • Live tracking: during a delivery, the customer sees where you are on their map.
+  • Only while you are online. It stops when you go offline or sign out.
+  • Sent to Atarashi and shown to the customer of the job you accepted. Never used for ads or sold.
+  "Next, your phone will ask for location access. Choose "Allow all the time" so jobs keep coming when the app is in the background. A notification shows whenever your location is being shared."
+  Buttons: [Agree and continue]  [Not now]
+
+--------------------------------------------------------------------------------
+Q3. Demo video (YouTube, unlisted is fine; 30-90 s). Record on the release build.
+--------------------------------------------------------------------------------
+1. Open the app signed in as an approved driver (Home tab, Offline).
+2. Tap the Online switch: the disclosure above appears. Hold it on screen ~5 s so the text is readable.
+3. Tap "Agree and continue", then the Android dialog: choose "Allow all the time" (Android opens the settings page for this).
+4. Back in the app: status shows Online, "Showing jobs within N km. Location is shared until you go offline."
+5. Press Home. Pull down the notification shade: show "You are online - Atarashi Driver is sharing your location to find jobs near you. Go offline to stop."
+6. (If a test booking is available) show the job arriving / the customer app's order screen showing the driver.
+7. Reopen the app, switch Offline, pull down the shade: the notification is gone.
