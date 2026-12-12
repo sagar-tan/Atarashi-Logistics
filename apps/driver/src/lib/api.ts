@@ -333,8 +333,4 @@ export const meApi = {
       method: 'PATCH',
       body: JSON.stringify({ full_name: fullName }),
     }),
-
-  /** 409 with a message the driver must read (e.g. on a job, cash to deposit). */
-  deleteAccount: () =>
-    request<{ status: 'deleted' }>('/v1/me/delete-account', { method: 'POST', body: JSON.stringify({ confirm: true }) }),
 };

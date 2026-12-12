@@ -193,10 +193,22 @@ export default function EarningsScreen() {
           <NeomorphCard style={styles.card}>
             <View style={styles.inlineRow}>
               <Landmark size={16} color={colors.textPrimary} />
-              <Text style={styles.cardHeading}>NOT YET PAID OUT</Text>
+              <Text style={styles.cardHeading}>
+                {payouts.data.unsettled_net_paise > 0
+                  ? 'ATARASHI OWES YOU'
+                  : payouts.data.unsettled_net_paise < 0
+                    ? 'YOU OWE ATARASHI'
+                    : 'BALANCE'}
+              </Text>
             </View>
-            <Text style={styles.big}>{rupees(payouts.data.unsettled_net_paise)}</Text>
-            <Text style={styles.meta}>Your net earnings on prepaid trips that Atarashi has not settled to you yet.</Text>
+            <Text style={styles.big}>{rupees(Math.abs(payouts.data.unsettled_net_paise))}</Text>
+            <Text style={styles.meta}>
+              {payouts.data.unsettled_net_paise > 0
+                ? 'Your earnings on prepaid trips after commission, minus the commission on cash trips, not settled yet.'
+                : payouts.data.unsettled_net_paise < 0
+                  ? 'The commission on your cash trips is more than your prepaid earnings. Atarashi will settle this with you.'
+                  : 'All settled. Nothing is owed either way.'}
+            </Text>
             <Text style={[styles.cardHeading, styles.gapTop]}>HISTORY</Text>
             {payouts.data.payouts.length === 0 ? (
               <Text style={styles.meta}>No payouts yet.</Text>
@@ -229,7 +241,7 @@ export default function EarningsScreen() {
               <Text style={styles.cardHeading}>CASH YOU HOLD</Text>
             </View>
             <Text style={styles.big}>{rupees(cash.data.cash_in_hand_paise)}</Text>
-            <Text style={styles.meta}>Cash collected from customers that you have not deposited with Atarashi yet.</Text>
+            <Text style={styles.meta}>Cash collected from customers since your last settlement with Atarashi.</Text>
             {cash.data.entries.length === 0 ? (
               <Text style={styles.meta}>No cash entries yet.</Text>
             ) : (

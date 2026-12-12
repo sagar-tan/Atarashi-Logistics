@@ -60,7 +60,6 @@ import { COMPANY, LEGAL } from '@/lib/company';
 import { formatDateTime, istDate, VEHICLE_LABEL } from '@/lib/format';
 import { registerForPush } from '@/lib/push';
 import { shiftStore, useShift } from '@/lib/shift-store';
-import { supabase } from '@/lib/supabase';
 import { theme } from '@/theme/theme';
 
 const { colors, spacing, radius, sizes } = theme;
@@ -302,18 +301,17 @@ export default function AccountScreen() {
     ]);
   };
 
-  const deleteAccount = async () => {
-    setLeaving(true);
-    try {
-      await meApi.deleteAccount();
-      await goOffline();
-      // The account is gone server-side: clear this phone's session without calling the server again.
-      await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
-    } catch (err) {
-      Alert.alert('Account not deleted', errorText(err));
-    } finally {
-      setLeaving(false);
-    }
+  /**
+   * Deletion is a request to Atarashi, handled as the account deletion policy describes (completed within
+   * 30 days). The email carries the sign-in number so the team can find and verify the account.
+   */
+  const requestDeletion = () => {
+    const number = profile?.phone ?? session?.user.phone ?? '';
+    const subject = encodeURIComponent('Delete my Atarashi account');
+    const body = encodeURIComponent(
+      `Please delete my Atarashi Driver account.\n\nMobile number I sign in with: ${number ? `+${number.replace(/^\+/, '')}` : ''}\n`
+    );
+    openUrl(`mailto:${COMPANY.email}?subject=${subject}&body=${body}`);
   };
 
   const confirmDelete = async () => {
@@ -323,10 +321,11 @@ export default function AccountScreen() {
     }
     Alert.alert(
       'Delete your account?',
-      'This permanently deletes your driver account, your documents and your profile. You cannot undo this. Trip and payment records the law requires us to keep are retained as described in our account deletion policy.',
+      `We delete your driver account, documents and profile within 30 days of your request, and email you when it is done. Trip and payment records the law requires us to keep are retained as our account deletion policy describes.\n\nThis opens an email to ${COMPANY.email} with your mobile number filled in. Send it to make the request.`,
       [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Delete account', style: 'destructive', onPress: deleteAccount },
+        { text: 'Read the policy', onPress: () => openWeb(LEGAL.accountDeletion) },
+        { text: 'Request deletion', style: 'destructive', onPress: requestDeletion },
       ]
     );
   };

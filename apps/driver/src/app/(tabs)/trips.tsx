@@ -218,7 +218,7 @@ export default function TripsScreen() {
               </View>
             ) : trips.length > 0 && !hasMore ? (
               <Text style={[styles.meta, styles.end]}>That's all your trips.</Text>
-            ) : null
+            ) : undefined
           }
         />
       )}
