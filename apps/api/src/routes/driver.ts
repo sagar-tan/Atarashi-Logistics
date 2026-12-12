@@ -5,6 +5,7 @@ import { roadLegs } from '../lib/google-distance.js';
 import { acceptBooking, driverEarningsToday, driverTransition, sendDeliveryOtp } from '../lib/booking-lifecycle.js';
 import { withoutHandoverCodes, type BookingRecord } from '../store/bookings.js';
 import { notifyCustomer, notifyNearbyDrivers } from '../lib/booking-notifications.js';
+import { driverEarningsRange, parseEarningsRange } from './driver-account.js';
 
 interface BookingParams {
   id: string;
@@ -191,7 +192,11 @@ export async function driverRoutes(app: FastifyInstance) {
   });
 
   // GET /v1/driver/earnings — always the caller's own, today (IST).
+  // With ?from&to (IST dates, inclusive): totals, per-day list and cash for that range.
   app.get('/v1/driver/earnings', driverOnly, async (request, reply) => {
-    return reply.send(await driverEarningsToday(app.bookings, request.user!.id, app.now()));
+    const range = parseEarningsRange(request.query);
+    if (range === null) return reply.send(await driverEarningsToday(app.bookings, request.user!.id, app.now()));
+    if ('error' in range) return reply.status(400).send({ error: 'InvalidRange', message: range.error });
+    return reply.send(await driverEarningsRange(app.bookings, request.user!.id, range.from, range.to));
   });
 }
