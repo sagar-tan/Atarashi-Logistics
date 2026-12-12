@@ -136,6 +136,8 @@ export interface BookingRepo {
   activeForDriver(driverId: string): Promise<BookingRecord | null>;
   /** Completed by this driver at or after `sinceIso`. */
   completedByDriverSince(driverId: string, sinceIso: string): Promise<BookingRecord[]>;
+  /** The driver's own trips with one of the statuses, newest first (driver history). No handover codes. */
+  listForDriver(driverId: string, statuses: readonly BookingStatus[], limit: number, before?: string): Promise<BookingRecord[]>;
   /**
    * Applies the patch only if the booking still matches `expect`. Returns the updated booking, or null
    * when the booking is missing or someone else changed it first. The event is recorded on success.
@@ -243,6 +245,15 @@ export class MemoryBookingRepo implements BookingRepo {
       .filter((b) => b.driver_id === driverId && ACTIVE_DRIVER_STATUSES.includes(b.status))
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
     return this.copy(active[0]);
+  }
+
+  async listForDriver(driverId: string, statuses: readonly BookingStatus[], limit: number, before?: string) {
+    return [...this.bookings.values()]
+      .filter((b) => b.driver_id === driverId && statuses.includes(b.status))
+      .filter((b) => !before || b.created_at < before)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))
+      .slice(0, limit)
+      .map((b) => structuredClone(b));
   }
 
   async completedByDriverSince(driverId: string, sinceIso: string) {
@@ -579,6 +590,20 @@ export class SupabaseBookingRepo implements BookingRepo {
     const { data, error } = await q;
     if (error) throw new Error(`customer bookings read failed: ${error.message}`);
     return this.withCodes(data as unknown as BookingRow[]);
+  }
+
+  async listForDriver(driverId: string, statuses: readonly BookingStatus[], limit: number, before?: string) {
+    let q = this.db
+      .from('bookings')
+      .select(BOOKING_COLUMNS)
+      .eq('driver_id', driverId)
+      .in('status', statuses as BookingStatus[])
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    if (before) q = q.lt('created_at', before);
+    const { data, error } = await q;
+    if (error) throw new Error(`driver trips read failed: ${error.message}`);
+    return (data as unknown as BookingRow[]).map((row) => rowToBooking(row, null));
   }
 
   async activeForDriver(driverId: string) {

@@ -5,6 +5,7 @@ import { healthRoutes } from './routes/health.js';
 import { pricingRoutes } from './routes/pricing.js';
 import { bookingRoutes } from './routes/bookings.js';
 import { driverRoutes } from './routes/driver.js';
+import { driverAccountRoutes } from './routes/driver-account.js';
 import { walletRoutes } from './routes/wallet.js';
 import { walletWebhookRoutes } from './routes/wallet-webhook.js';
 import { userRoutes } from './routes/user.js';
@@ -327,6 +328,7 @@ export function buildApp(opts: AppOptions = {}) {
   app.register(pricingRoutes);
   app.register(bookingRoutes);
   app.register(driverRoutes);
+  app.register(driverAccountRoutes);
   app.register(walletRoutes);
   app.register(walletWebhookRoutes);
   app.register(userRoutes);
