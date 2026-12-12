@@ -9,25 +9,30 @@
  * Background location: on the first "Go online" the driver sees the in-app disclosure; if they agree and
  * allow "all the time", a foreground service keeps reporting while the app is closed (lib/background-location).
  * Otherwise tracking stays foreground-only. Tracking stops on going offline and on sign-out.
+ * Online / on-a-job / background state is mirrored into lib/shift-store so the Account tab can read it
+ * (sign-out and account deletion are blocked on a job; Account can switch background location off).
  */
 import * as Location from 'expo-location';
 import { Image } from 'expo-image';
+import { useFocusEffect } from 'expo-router';
 import {
   ArrowDown,
   ArrowUp,
   CheckCircle2,
-  LogOut,
   MapPin,
+  MapPinCheck,
   Navigation,
   Package,
   Phone,
   RotateCcw,
+  X,
 } from 'lucide-react-native';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   AppState,
+  KeyboardAvoidingView,
   Linking,
   Platform,
   RefreshControl,
@@ -54,14 +59,16 @@ import {
 import { onPushReceived } from '@/lib/push';
 import { useDriverAuth } from '@/context/DriverAuthContext';
 import {
-  ApiError,
   driverApi,
+  errorText,
   type DeliveryOtpSent,
   type DriverBooking,
   type DriverEarningsResult,
   type DriverJob,
   type Stop,
 } from '@/lib/api';
+import { formatDateTime, GOODS_LABEL, rupees, VEHICLE_LABEL } from '@/lib/format';
+import { shiftStore, useShift } from '@/lib/shift-store';
 import { theme } from '@/theme/theme';
 
 const { colors, spacing, radius, sizes } = theme;
@@ -69,21 +76,6 @@ const { colors, spacing, radius, sizes } = theme;
 /** How often the position is sent while online; the server treats positions older than 2 min as stale. */
 const LOCATION_PUSH_MS = 15_000;
 const JOBS_POLL_MS = 8_000;
-
-const VEHICLE_LABEL: Record<string, string> = { bike: '2 Wheeler', auto: '3 Wheeler', car: 'Car', pickup: 'Pickup truck' };
-const GOODS_LABEL: Record<string, string> = {
-  documents: 'Documents',
-  food: 'Food',
-  clothing: 'Clothing',
-  electronics: 'Electronics',
-  household: 'Household items',
-  medicines: 'Medicines',
-  auto_parts: 'Auto parts',
-  other: 'Other',
-};
-
-const rupees = (paise: number) => `₹${(paise / 100).toFixed(2)}`;
-const errorText = (err: unknown) => (err instanceof ApiError ? err.message : 'Something went wrong. Please try again.');
 
 function openNavigation(stop: Stop) {
   const { latitude, longitude } = stop.coordinates;
@@ -101,7 +93,7 @@ function call(phone: string) {
 }
 
 export default function DriverHomeScreen() {
-  const { verification, signOut } = useDriverAuth();
+  const { verification } = useDriverAuth();
 
   const [online, setOnline] = useState(false);
   const [switching, setSwitching] = useState(false);
@@ -127,11 +119,24 @@ export default function DriverHomeScreen() {
   /** Online, or on a job: either way the server must keep getting the position. */
   const tracking = online || active !== null;
   /** True while the background service reports the position; the foreground timer then stays quiet. */
-  const [background, setBackground] = useState(false);
+  const { background } = useShift();
+  const setBackground = useCallback((running: boolean) => shiftStore.set({ background: running }), []);
   const backgroundRef = useRef(false);
   backgroundRef.current = background;
   const [disclosureOpen, setDisclosureOpen] = useState(false);
   const disclosureAnswer = useRef<((agreed: boolean) => void) | null>(null);
+
+  // Mirror the shift into the store the Account tab reads.
+  useEffect(() => {
+    shiftStore.set({ online, activeJobId: active?.id ?? null });
+  }, [online, active]);
+
+  // Account may have stopped the background service: re-read the truth whenever Home is shown again.
+  useFocusEffect(
+    useCallback(() => {
+      isBackgroundLocationRunning().then(setBackground);
+    }, [setBackground])
+  );
 
   // ------------------------------------------------------------------ loading
   const loadActive = useCallback(async () => {
@@ -163,7 +168,7 @@ export default function DriverHomeScreen() {
       setBackground(running);
       if (running) setOnline(true);
     });
-  }, [loadActive, loadEarnings]);
+  }, [loadActive, loadEarnings, setBackground]);
 
   // ------------------------------------------------------------------ background location
   /** Shows the disclosure and resolves with the driver's choice. */
@@ -191,7 +196,7 @@ export default function DriverHomeScreen() {
     } catch {
       setBackground(false);
     }
-  }, []);
+  }, [setBackground]);
 
   /** "Keep sharing when closed" link for drivers who said "Not now" or did not allow it in settings. */
   const turnOnBackground = async () => {
@@ -226,6 +231,7 @@ export default function DriverHomeScreen() {
     }
     try {
       lastFix.current = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+      shiftStore.set({ lastFix: { latitude: lastFix.current.coords.latitude, longitude: lastFix.current.coords.longitude } });
       setLocationError(null);
       return true;
     } catch {
@@ -251,6 +257,7 @@ export default function DriverHomeScreen() {
         { accuracy: Location.Accuracy.High, timeInterval: 5_000, distanceInterval: 15 },
         (fix) => {
           lastFix.current = fix;
+          shiftStore.set({ lastFix: { latitude: fix.coords.latitude, longitude: fix.coords.longitude } });
         }
       );
       if (cancelled) watcher.current.remove();
@@ -357,6 +364,7 @@ export default function DriverHomeScreen() {
       // Make sure the server has our current position: accept re-checks the radius.
       if (await ensureLocation()) await pushLocation(true);
       const booking = await driverApi.acceptBooking(job.id);
+      setJustDelivered(null);
       setActive(booking);
       setCode('');
       setOtpSent(null);
@@ -441,26 +449,6 @@ export default function DriverHomeScreen() {
     setRefreshing(false);
   };
 
-  const confirmSignOut = () => {
-    if (active) {
-      Alert.alert('You are on a delivery', 'Finish the current delivery before signing out.');
-      return;
-    }
-    Alert.alert('Sign out?', undefined, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Sign out',
-        style: 'destructive',
-        onPress: async () => {
-          await stopBackgroundLocation();
-          setBackground(false);
-          if (online && lastFix.current) await pushLocation(false).catch(() => undefined);
-          signOut();
-        },
-      },
-    ]);
-  };
-
   // ------------------------------------------------------------------ pieces
   const stopBlock = (label: string, stop: Stop, name?: string, phone?: string, drop = false) => (
     <View style={styles.stopRow}>
@@ -504,8 +492,20 @@ export default function DriverHomeScreen() {
     <View style={styles.section}>
       <NeomorphCard style={styles.card}>
         <Text style={styles.cardHeading}>
-          {b.status === 'assigned' ? 'GO TO PICKUP' : b.status === 'picked_up' ? 'PARCEL COLLECTED' : 'DELIVER THE PARCEL'}
+          {b.status === 'assigned'
+            ? b.driver_arrived_at
+              ? 'ARRIVED AT PICKUP'
+              : 'GO TO PICKUP'
+            : b.status === 'picked_up'
+              ? 'PARCEL COLLECTED'
+              : 'DELIVER THE PARCEL'}
         </Text>
+        {b.status === 'assigned' && b.driver_arrived_at ? (
+          <View style={styles.arrivedRow} accessibilityRole="text">
+            <MapPinCheck size={16} color={colors.onDark} />
+            <Text style={styles.arrivedText}>Arrived at pickup · {formatDateTime(b.driver_arrived_at)}</Text>
+          </View>
+        ) : null}
         {stopBlock('PICKUP', b.pickup, b.sender_name, b.status === 'assigned' ? b.sender_phone : undefined)}
         {stopBlock('DROP-OFF', b.dropoff, b.recipient_name, b.status !== 'assigned' ? b.recipient_phone : undefined, true)}
         <View style={styles.divider} />
@@ -513,11 +513,22 @@ export default function DriverHomeScreen() {
         {b.driver_notes ? <Text style={styles.note}>Note: {b.driver_notes}</Text> : null}
         <View style={styles.fareRow}>
           <Text style={styles.meta}>
-            {VEHICLE_LABEL[b.vehicle_type]} · {b.distance_km.toFixed(1)} km · {b.payment_method === 'cash' ? 'Cash' : 'Prepaid'}
+            {VEHICLE_LABEL[b.vehicle_type]} · {b.distance_km.toFixed(1)} km ·{' '}
+            {b.payment_method === 'cash' ? `Collect ${rupees(b.fare_paise)} cash` : 'Prepaid'}
           </Text>
           <Text style={styles.fare}>{rupees(b.fare_paise)}</Text>
         </View>
       </NeomorphCard>
+
+      {b.status === 'assigned' && verification?.vehicle_registration_number ? (
+        <NeomorphCard style={styles.card}>
+          <Text style={styles.cardHeading}>YOUR VEHICLE NUMBER</Text>
+          <View style={styles.plate} accessibilityLabel={`Vehicle number ${verification.vehicle_registration_number}`}>
+            <Text style={styles.plateText}>{verification.vehicle_registration_number}</Text>
+          </View>
+          <Text style={styles.meta}>The sender checks this against the number in their app before handing over the parcel.</Text>
+        </NeomorphCard>
+      ) : null}
 
       {b.status === 'assigned' ? (
         <NeomorphCard style={styles.card}>
@@ -613,11 +624,9 @@ export default function DriverHomeScreen() {
             </Text>
           </View>
         </View>
-        <TouchableOpacity style={styles.iconBtn} onPress={confirmSignOut} accessibilityRole="button" accessibilityLabel="Sign out">
-          <LogOut size={18} color={colors.textPrimary} />
-        </TouchableOpacity>
       </View>
 
+      <KeyboardAvoidingView style={styles.flex} behavior="padding">
       <ScrollView
         contentContainerStyle={styles.scroll}
         keyboardShouldPersistTaps="handled"
@@ -671,20 +680,33 @@ export default function DriverHomeScreen() {
         <NeomorphCard style={styles.statsCard}>
           <View style={styles.stat}>
             <Text style={styles.statValue}>{earnings ? rupees(earnings.earnings_paise) : '--'}</Text>
-            <Text style={styles.statLabel}>Today's fares</Text>
+            <Text style={styles.statLabel}>Earned today</Text>
+            <Text style={styles.statHint}>after commission</Text>
           </View>
           <View style={styles.statDivider} />
           <View style={styles.stat}>
             <Text style={styles.statValue}>{earnings ? earnings.trips_count : '--'}</Text>
             <Text style={styles.statLabel}>Trips today</Text>
+            <Text style={styles.statHint}>completed</Text>
           </View>
         </NeomorphCard>
 
         {justDelivered ? (
           <NeomorphCard style={styles.card}>
-            <View style={styles.inlineRow}>
-              <CheckCircle2 size={20} color={colors.textPrimary} />
-              <Text style={styles.statusTitle}>Delivered · {rupees(justDelivered.fare_paise)}</Text>
+            <View style={styles.fareRow}>
+              <View style={styles.inlineRow}>
+                <CheckCircle2 size={20} color={colors.textPrimary} />
+                <Text style={styles.statusTitle}>Delivered · {rupees(justDelivered.fare_paise)}</Text>
+              </View>
+              <TouchableOpacity
+                style={styles.iconBtnSm}
+                onPress={() => setJustDelivered(null)}
+                accessibilityRole="button"
+                accessibilityLabel="Dismiss"
+                hitSlop={8}
+              >
+                <X size={16} color={colors.textPrimary} />
+              </TouchableOpacity>
             </View>
             {justDelivered.payment_method === 'cash' ? (
               <Text style={styles.meta}>Make sure you have collected {rupees(justDelivered.fare_paise)} in cash.</Text>
@@ -727,6 +749,7 @@ export default function DriverHomeScreen() {
           </View>
         ) : null}
       </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
@@ -756,10 +779,10 @@ const styles = StyleSheet.create({
   logo: { width: 30, height: 30 },
   pretitle: { fontSize: 10, fontWeight: '800', color: colors.textSecondary, letterSpacing: 1 },
   name: { fontSize: sizes.base, fontWeight: '800', color: colors.textPrimary },
-  iconBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+  iconBtnSm: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
@@ -774,6 +797,28 @@ const styles = StyleSheet.create({
   stat: { flex: 1, alignItems: 'center', gap: 2 },
   statValue: { fontSize: 18, fontWeight: '800', color: colors.textPrimary },
   statLabel: { fontSize: 12, color: colors.textSecondary },
+  statHint: { fontSize: 10, color: colors.textMuted },
+  arrivedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    alignSelf: 'flex-start',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    backgroundColor: colors.dark,
+  },
+  arrivedText: { fontSize: 12, fontWeight: '700', color: colors.onDark },
+  plate: {
+    alignSelf: 'stretch',
+    alignItems: 'center',
+    paddingVertical: 12,
+    borderRadius: radius.sm,
+    borderWidth: 2,
+    borderColor: colors.dark,
+    backgroundColor: colors.surface,
+  },
+  plateText: { fontSize: 26, fontWeight: '900', color: colors.textPrimary, letterSpacing: 2, fontVariant: ['tabular-nums'] },
   statDivider: { width: 1, backgroundColor: colors.border },
   card: { padding: spacing.md, gap: 10, borderRadius: radius.lg },
   cardHeading: { fontSize: 11, fontWeight: '800', color: colors.textSecondary, letterSpacing: 1 },

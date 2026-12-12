@@ -43,11 +43,32 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
     // Two error shapes: {error: CODE, message} and {error: message, code}.
-    const message = body.message ?? body.error ?? `Request failed (${res.status})`;
+    const raw: unknown = body.message ?? body.error;
     const code = body.code ?? (body.message ? body.error : undefined);
-    throw new ApiError(res.status, message, code);
+    throw new ApiError(res.status, friendlyMessage(res.status, typeof raw === 'string' ? raw : undefined), code);
   }
   return body as T;
+}
+
+/**
+ * Keeps server wording meant for drivers (4xx business messages) and replaces what is not:
+ * framework route errors ("Route GET:/v1/... not found"), 5xx internals and empty bodies.
+ */
+function friendlyMessage(status: number, raw: string | undefined): string {
+  if (status === 404 && (!raw || /^Route \w+:/.test(raw) || raw === 'Not Found')) {
+    return 'This is not available yet. Update the app or try again later.';
+  }
+  if (status >= 500) return 'Atarashi is having trouble right now. Please try again in a minute.';
+  if (status === 401) return 'Your session has ended. Sign in again.';
+  if (status === 429) return 'Too many attempts. Wait a minute and try again.';
+  if (!raw) return `Something went wrong (${status}). Please try again.`;
+  return raw;
+}
+
+/** The message to show for any thrown error; never a stack or a raw object. */
+export function errorText(err: unknown): string {
+  if (err instanceof ApiError) return err.message;
+  return 'Something went wrong. Please try again.';
 }
 
 export interface DriverVerification {
@@ -82,12 +103,63 @@ export interface VerificationSubmission {
   vehicle_registration_number: string;
 }
 
+/** GET /v1/driver/earnings with no range: today (IST). */
 export interface DriverEarningsResult {
   trips_count: number;
-  /** Gross fares of today's completed trips (IST). */
+  /** Net: today's completed fares minus the platform commission. */
   earnings_paise: number;
+  gross_fares_paise?: number;
+  commission_paise?: number;
+  cash_collected_paise?: number;
   currency: 'INR';
   since: string;
+}
+
+/** GET /v1/driver/earnings?from&to (IST dates, inclusive). */
+export interface DriverEarningsRange extends DriverEarningsResult {
+  gross_paise: number;
+  commission_paise: number;
+  net_paise: number;
+  cash_collected_paise: number;
+  by_day: { date: string; net_paise: number; trips: number }[];
+  rating_avg: number | null;
+  rating_count: number;
+}
+
+export interface DriverPayout {
+  id: string;
+  amount_paise: number;
+  settled_at: string;
+  reference: string | null;
+}
+
+export interface DriverPayouts {
+  unsettled_net_paise: number;
+  payouts: DriverPayout[];
+}
+
+export interface DriverCashEntry {
+  booking_id: string;
+  amount_paise: number;
+  kind: 'collected' | 'deposited';
+  at: string;
+}
+
+export interface DriverCash {
+  cash_in_hand_paise: number;
+  entries: DriverCashEntry[];
+}
+
+export type TripFilter = 'completed' | 'cancelled' | 'all';
+
+/** A customer's rating of a completed trip. The server may send just the stars or stars with a comment. */
+export type TripRating = number | { stars: number; comment?: string | null } | null;
+
+export interface Profile {
+  id: string;
+  full_name: string | null;
+  phone: string | null;
+  email: string | null;
 }
 
 export interface Stop {
@@ -142,8 +214,17 @@ export interface DriverBooking {
   duration_mins: number;
   fare_paise: number;
   delivery_otp_expires_at: string | null;
+  /** Set when the driver reached the pickup (server-side geofence). */
+  driver_arrived_at?: string | null;
   created_at: string;
+  accepted_at?: string;
   completed_at?: string;
+  cancelled_at?: string;
+  /** Snapshotted when the booking completes. */
+  commission_bps?: number;
+  commission_paise?: number;
+  /** Completed trips only, once the customer rated it. */
+  rating?: TripRating;
 }
 
 export interface DeliveryOtpSent {
@@ -214,5 +295,46 @@ export const driverApi = {
       body: JSON.stringify({ status, ...(code ? { code } : {}) }),
     }),
 
+  /** Today (IST), net of commission. */
   getEarnings: () => request<DriverEarningsResult>('/v1/driver/earnings'),
+
+  /** A date range in IST, both ends inclusive (YYYY-MM-DD). */
+  getEarningsRange: (from: string, to: string) =>
+    request<DriverEarningsRange>(`/v1/driver/earnings?from=${from}&to=${to}`),
+
+  getTrips: (status: TripFilter, cursor: string | null, limit = 20) =>
+    request<{ trips: DriverBooking[]; next_cursor: string | null }>(
+      `/v1/driver/trips?status=${status}&limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`
+    ),
+
+  getPayouts: () => request<DriverPayouts>('/v1/driver/payouts'),
+
+  getCash: () => request<DriverCash>('/v1/driver/cash'),
+};
+
+export const meApi = {
+  /** Reads the caller's own profile row (RLS: own row only). Writes go through the API. */
+  async getProfile(): Promise<Profile> {
+    const { data: auth } = await supabase.auth.getUser();
+    const uid = auth.user?.id;
+    if (!uid) throw new ApiError(401, 'Your session has ended. Sign in again.');
+    const { data, error } = await supabase.from('profiles').select('id,full_name,phone,email').eq('id', uid).maybeSingle();
+    if (error) throw new ApiError(0, 'Could not load your profile. Check your connection and try again.');
+    return {
+      id: uid,
+      full_name: (data?.full_name as string | null) ?? null,
+      phone: (data?.phone as string | null) ?? auth.user?.phone ?? null,
+      email: (data?.email as string | null) ?? null,
+    };
+  },
+
+  updateProfile: (fullName: string) =>
+    request<{ profile: Partial<Profile> }>('/v1/me/profile', {
+      method: 'PATCH',
+      body: JSON.stringify({ full_name: fullName }),
+    }),
+
+  /** 409 with a message the driver must read (e.g. on a job, cash to deposit). */
+  deleteAccount: () =>
+    request<{ status: 'deleted' }>('/v1/me/delete-account', { method: 'POST', body: JSON.stringify({ confirm: true }) }),
 };
